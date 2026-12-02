@@ -9,9 +9,40 @@ npm install -g @vecteur/cli
 vecteur
 ```
 
-`vecteur` opens the session, signs in through your browser when needed, and finds the Project
-linked to this folder. A new folder creates its Project only when you send your first ask.
-No `init` command or file in the working directory is required.
+`vecteur` starts work in this folder. `vecteur -h` prints the whole surface. Where the work starts, in order:
+
+1. `--agent claude|codex` or `--cloud` (`--offline`: a draft with no network);
+2. this folder's last door; a folder linked to a cloud Project (`vecteur sync PROJECT_ID`, or `/link`) resumes the cloud;
+3. your own Claude Code or Codex with the `ve` plugin and the Vecteur MCP. Found without them, `vecteur` offers to
+   add them (one key, then it continues); `vecteur setup claude|codex` does the same on its own;
+4. the Vecteur cloud agent, which opens the browser sign-in when nobody is logged in.
+
+In a study folder `vecteur` first runs `ve check` (a missing state is never a refusal), and the local door serves the
+project's page (`--no-browser` prints its URL). Without a terminal it prints `vecteur status` and exits 0; scripts use
+`vecteur -p "<prompt>"` (`--output-format text|json|stream-json`). Engine verbs (`check`, `what-if`, `log`, …;
+`vecteur help engine`) pass their arguments to `ve` unchanged.
+
+Six verbs are shown (A6 §5.2), in the page's words:
+
+- `vecteur open [--no-browser]`: the project's page (the engine's `ve view`; `view` stays a silent alias).
+- `vecteur status [--json]`: the page's text twin in under 20 lines of 80 columns, from `ve status --json`: the
+  project and its purpose, the baseline by date and author, which copy and the two counts (only when the folder has a
+  shared place), the verdict, each failing requirement with value, limit and "over by / short by" in its own unit under
+  the study that evaluates it and its state, what waits for you (the reader is `$VE_USER`, else the folder's git user
+  name), and the last receipt of the background rerun when the engine gives one. Plain ASCII off a terminal; `--json`
+  prints the engine's document untouched. Outside a project it says how to start.
+- `vecteur check`: the engine's check.
+- `vecteur sync`: a Vecteur Cloud folder's two lists, Yours not shared yet and From the team not taken yet.
+  `vecteur sync PROJECT_ID [dir]` takes a Vecteur Cloud project the first time (as `pull`); in a Vecteur Cloud folder
+  `--share` shows what goes and `--share --yes` sends it (as `push`). In a folder with no cloud Project it reruns what
+  moved here (the engine's `ve sync`) and says in two lines what it is for: teammates' changes come in with your own
+  tools (git) or by asking your agent, and `vecteur open` shows what differs (ruling 36: no team act of ours).
+  `sync --dry-run | --validate-only | --exit-code` is the engine's `ve sync`.
+- `vecteur login | logout`. In a folder linked to a cloud Project the
+engine acts as your Vecteur account (`VE_USER` is its email). The local door needs a POSIX shell: proven on Linux, the
+same code on macOS; on Windows `vecteur` opens the cloud agent only.
+
+In the cloud session a new folder creates its Project only when you send your first ask.
 
 One Run is one turn, executed in Vecteur cloud. A turn prints your ask, a working trace (one line
 per tool call, with its result status), the answer, the files it produced and its terminal state:
@@ -37,6 +68,12 @@ vecteur run events RUN_ID --json
 vecteur artifact get sha256:ARTIFACT_DIGEST --output report.docx
 vecteur logout
 ```
+
+`vecteur pull PROJECT_ID [dir]` and `vecteur push [dir] [--yes]` keep working (silent aliases of `sync`). A study
+folder no pull made goes into a Project with no turn yet by `vecteur push [dir] --project PROJECT_ID` (it must hold a
+`study.toml`: `ve init` makes one). Older spellings keep working and name their new form on a terminal: `view`, `pull`,
+`push`, `work`, `handoff`, `mcp setup`, `study pull --into`, `study push` (`vecteur help advanced`).
+`-p` means `--print`; a Project is `--project ID`.
 
 Use `vecteur login --origin URL` for another deployment. For automation, supply a Project PAT
 through `VECTEUR_TOKEN` and its origin through `VECTEUR_BASE_URL`; never pass a token on argv.
@@ -89,12 +126,10 @@ origin when the server starts (none if it is unreachable); `vecteur_workflow_lis
 definitions for hosts that show tools but not prompts.
 An MCP host supplies tool arguments; stdout carries only MCP protocol.
 
-`vecteur mcp setup claude` (or `codex`) runs that vendor's own `mcp add` once so your Claude Code
-or Codex can call Vecteur. `vecteur handoff claude` (or `codex`, or `/handoff` in a session) opens
-your own Claude Code/Codex in this terminal with Vecteur attached for that session only, and
-returns when it exits. The vendor keeps its own login and billing; Vecteur never reads its
-credentials and the handoff changes no vendor configuration. This is a handoff, not the integrated
-mode in which the vendor session appears inside Vecteur's TUI and web.
+`vecteur setup claude` (or `codex`) runs that vendor's own commands once: install the `ve@vecteur` plugin from
+`VECTEUR_PLUGIN_SOURCE` (default: the folder the `ve` engine installed here writes) and `mcp add` the Vecteur MCP. `vecteur --agent claude` (or
+`/handoff claude` in a session) opens your own Claude Code/Codex in this terminal; without the setup the MCP is
+attached for that session only. The vendor keeps its own login and billing; Vecteur never reads its credentials.
 
 `vecteur run export <run-id> [--output <dir>]` (or `/export [dir]`) writes a completed Run into a
 new folder: `answer.md` (exact answer bytes), `run.json` (the canonical record) and every artifact,
@@ -103,7 +138,7 @@ each verified against its SHA-256 CAS id. Nothing is overwritten.
 ## Claude Code and Codex: attach, poll, export
 
 Both vendors use the same lifecycle recipe. Sign in to Vecteur and to your vendor separately;
-use `vecteur mcp setup claude` / `vecteur handoff claude`, or substitute `codex`. The installed
+use `vecteur setup claude` / `vecteur --agent claude`, or substitute `codex`. The installed
 vendor command and its own permissions apply. These recipes have packed CLI/MCP fake-server
 coverage; interactive Claude Code/Codex handoff acceptance is not yet recorded. Vecteur Runs
 use your Vecteur plan; the generalist uses its own provider and billing. Data returned to the
@@ -116,13 +151,13 @@ for retries:
 
 ```bash
 vecteur run submit --no-wait --parent "$H" --request-key orbit-20261107-01 \
-  --attach orbit.csv requirements.txt -p PROJECT_ID --ask 'Plot this orbit' --json
+  --attach orbit.csv requirements.txt --project PROJECT_ID --ask 'Plot this orbit' --json
 # Read run_id from the acknowledgment, then poll until terminal is nonempty:
 vecteur run get RUN_ID --json
 # Optional validated event replay (the stream has the configured request timeout):
 vecteur run events RUN_ID --json
 # A question from Vecteur is the Run's answer: reply with a new submit on the new head.
-vecteur run export RUN_ID -p PROJECT_ID --output orbit-result --json
+vecteur run export RUN_ID --project PROJECT_ID --output orbit-result --json
 ```
 
 MCP hosts use `vecteur_run_start({project_id, ask, request_key, parent_state_hash})`, then poll
@@ -170,7 +205,7 @@ in that read become newlines. An unmarked paste split into a lone CR/CRLF read c
 submit early; coalesced text and Enter stay in the draft.
 The rich view uses normal terminal scrollback. `vecteur --plain` gives a linear view;
 `NO_COLOR=1 vecteur` or `--no-color` removes styling. `TERM=dumb` selects the linear view.
-Bare invocation in a pipe or CI keeps the previous status output; `vecteur status` always prints it.
+Bare invocation in a pipe or CI prints `vecteur status`; the signed-in account is `vecteur whoami`.
 
 - `/project` chooses a Project for this session; `/link` saves the folder association.
   `/unlink` removes that association for this subtree and preserves the draft. `/name` renames
@@ -327,7 +362,7 @@ read: that residual window is the local installation sequence, with no network w
 same-OS-user directory/name swaps between the last identity check and a syscall remain a TOCTOU
 limit; identity-checked cleanup has the same last-check race. Node provides no openat2/linkat/flock
 boundary for eliminating it here. The TUI has no `--project` attachment door;
-`run submit --no-wait -p OTHER --attach ...` grants only that invocation's explicit destination.
+`run submit --no-wait --project OTHER --attach ...` grants only that invocation's explicit destination.
 
 Explicit `/download`, `/copy`, `/export`, `artifact get`, `run export`
 and MCP `materialAttach` retain their own consent/ownership boundaries. They are not uses of the

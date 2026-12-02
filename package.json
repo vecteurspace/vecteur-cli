@@ -1,6 +1,6 @@
 {
   "name": "@vecteur/cli",
-  "version": "0.15.5",
+  "version": "0.17.0",
   "type": "module",
   "bin": {
     "vecteur": "bin/vecteur.js"
@@ -22,6 +22,7 @@
     "src/store.js",
     "src/folders.js",
     "src/localfiles.js",
+    "src/study.js",
     "src/browser.js",
     "src/blocks.js",
     "src/session.js",
@@ -33,6 +34,10 @@
     "src/diagnostics.js",
     "src/preferences.js",
     "src/update.js",
+    "src/grammar.js",
+    "src/door.js",
+    "src/status.js",
+    "src/sync.js",
     "src/vendors.js"
   ],
   "scripts": {

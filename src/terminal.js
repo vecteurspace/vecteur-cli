@@ -435,7 +435,8 @@ export async function startTerminal(options = {}, { stdin = process.stdin, stdou
   if (writer.plain) writer.append(`Vecteur ${version}${channel === "preview" ? " · Preview" : ""} · ${safe(session.origin)}`);
   else { showCursor(false); locate(color ? "\x1b]10;?\x1b\\\x1b]11;?\x1b\\" : ""); }
   draw();
-  void session.initialize().then(() => { if (!input.text) syncInput(session.draft); draw(); }).catch(error => session.report(error));
+  // `vecteur "<prompt>"` arrives as the draft (Enter sends it); nobody logged in starts at the browser sign-in (A5 F9a).
+  void session.initialize(options.signIn ? { login: true } : {}).then(() => { if (!input.text) syncInput(options.prompt ?? session.draft); draw(); }).catch(error => session.report(error));
   try { await done; }
   finally {
     clearTimeout(frameTimer); clearInterval(clockTimer); input.close(); stdin.off("data", onData); stdout.off("resize", onResize);

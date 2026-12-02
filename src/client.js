@@ -18,6 +18,8 @@ import { canonicalJson } from "./format.js";
 // Re-exported so every existing importer keeps its one import site; `errors.js` owns the type.
 export { CliError, isStateHash, validateEvent };
 
+/** The runner's take-away bound (runner/takeaway.py BYTES_MAX) plus its own members and tar headers. */
+const TAKEAWAY_MAX_BYTES = 136 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 120_000;
 export const DEFAULT_ORIGIN = "https://vecteur.space";
 const TOKEN_PATTERN = /vct_[A-Za-z0-9_-]{20,}/g;
@@ -28,6 +30,8 @@ const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const MAX_FRAME_BYTES = 1024 * 1024;
 const MAX_EVENTS = 10_000;
 /** Refusals that are final for a submission (nothing was admitted, nothing will be) and carry the owner's sentence. */
+const pullAgain = project => `Pull the current study with vecteur study pull ${project} --into ./study-latest, then carry your change into that fresh directory.`;
+
 export const OWNER_WORDED = Object.freeze(["not_supported", "project_read_only"]);
 const CAS_REF_SHAPE = /^sha256:([0-9a-f]{64})$/;
 
@@ -314,7 +318,11 @@ export class VecteurClient {
     const cancel = () => controller.abort();
     signal?.addEventListener("abort", cancel, { once: true });
     if (signal?.aborted) controller.abort();
-    const overallTimer = setTimeout(() => controller.abort(), this.config.timeout);
+    // A stream's overall bound is `streamTimeout` when the caller sets one (`null`: until the terminal event, the
+    // door that waits for a whole turn, `vecteur -p` and the desktop); every other call keeps `timeout`.
+    const bound = accept === "text/event-stream" && this.config.streamTimeout !== undefined
+      ? this.config.streamTimeout : this.config.timeout;
+    const overallTimer = bound === null ? undefined : setTimeout(() => controller.abort(), bound);
     // THE IDLE WINDOW CATCHES A DEAD CONNECTION, NOT A THINKING AGENT.
     //
     // Five seconds is right for a request/response call: nothing legitimate is silent that long.
@@ -324,9 +332,9 @@ export class VecteurClient {
     // endpoint. That is every engineering ask, on a released door, and no environment variable
     // could widen it because `VECTEUR_TIMEOUT_MS` was capped by this same `min`.
     //
-    // A stream is still BOUNDED — by `overallTimer`, which no branch here changes. What goes is
-    // the assumption that a quiet socket is a broken one, which only ever held for the calls
-    // that answer immediately.
+    // A stream stays watched: the idle window still catches a dead connection, and the server's
+    // `: heartbeat` comment every 15 s is activity. What goes is the assumption that a quiet
+    // socket is a broken one, which only ever held for the calls that answer immediately.
     const idleMs = accept === "text/event-stream"
       ? this.config.timeout
       : Math.min(this.config.timeout, 5_000);
@@ -424,6 +432,15 @@ export class VecteurClient {
               const binding = `${limit.binding_scope.kind}:${limit.binding_scope.scope.type}:${limit.binding_scope.scope.id}`;
               const reset = new Date(limit.reset_at * 1000).toISOString().replace(".000Z", "Z");
               ownerMessage = `Customer cost limit reached; binding=${binding}; reset=${reset} UTC; next=${limit.recovery.join(",")}`;
+            }
+            // A declared push (cloud C3, review finding 8): each refusal its own words, never "busy".
+            if (candidate === "push_stale") {
+              ownerMessage = "the Project's folder is no longer the one this folder was pulled from; nothing was admitted; "
+                + pullAgain("<project>");
+            }
+            if (candidate === "push_hold_unsettled") {
+              ownerMessage = "an earlier push of this Project could not be undone, so no turn runs and nothing is pulled "
+                + "until an operator settles it (OPERATIONS O-3.6); nothing was admitted; next: contact your Organization owner or Vecteur support";
             }
             if (candidate === "wire_version_unsupported") {
               ownerMessage = "this Run is stored in a wire version this CLI cannot read; next: vecteur update";
@@ -698,6 +715,37 @@ export class VecteurClient {
   }
 
   /**
+   * The Project's take-away (cloud C3): one tar of the study folder as its last turn left it, with `.vecteur/` (answers,
+   * README, manifest). Bounded by the runner's own limit; the caller checks every member against the manifest.
+   */
+  async studyTakeaway(projectId, signal = undefined) {
+    if (typeof projectId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(projectId)) {
+      throw new CliError("project_invalid", "study pull needs a Project id");
+    }
+    const response = await this.request("GET", `/api/projects/${encodeURIComponent(projectId)}/study`, {
+      acceptEncoding: "identity", accept: "application/x-tar", signal });
+    try {
+      if (response.headers.get("content-type") !== "application/x-tar") {
+        throw new CliError("takeaway_invalid", "Server returned a take-away that is not a tar");
+      }
+      const chunks = []; let bytes = 0;
+      for await (const chunk of response.body ?? []) {
+        response[RESPONSE_ACTIVITY]?.();
+        bytes += chunk.byteLength;
+        if (bytes > TAKEAWAY_MAX_BYTES) throw new CliError("takeaway_invalid", "The take-away exceeds its bound");
+        chunks.push(chunk);
+      }
+      return Buffer.concat(chunks);
+    } catch (error) {
+      if (error instanceof CliError) throw error;
+      throw new CliError("request_failed", `origin ${this.config.origin}; cause=takeaway_transport; next: retry`);
+    } finally {
+      if (response.body && !response.body.locked) await response.body.cancel().catch(() => {});
+      response[RELEASE_TIMEOUT]?.();
+    }
+  }
+
+  /**
    * The Project's newest Run from the owner page — the record the web chains on
    * (`CanvasPage.vue` designHead). Its public `state_hash` is the design head once the Run is
    * terminal. An empty page with a cursor is a newest Run this login may not see, not an empty
@@ -738,7 +786,7 @@ export class VecteurClient {
   }
 
   /** One bounded admission. Callers own the key; neither timeout nor conflict generates another. */
-  async runStart(projectId, ask, { requestKey, parentStateHash, attachments, selections, signal } = {}) {
+  async runStart(projectId, ask, { requestKey, parentStateHash, attachments, selections, act, depth, modelChoice, signal } = {}) {
     let parent = parentStateHash;
     try {
       if (!isRequestKey(requestKey)) throw new CliError("request_key_invalid", "request_key must be 8–64 letters, digits, _ or -");
@@ -755,7 +803,9 @@ export class VecteurClient {
         }
         material = { ...material, attachments };
       }
-      const body = { ask, ...material, parent_state_hash: parent, ui_context: null };
+      const body = { ask, ...material, parent_state_hash: parent, ui_context: null,
+        ...(act === undefined ? {} : { act }), ...(depth === undefined ? {} : { depth }),
+        ...(modelChoice === undefined ? {} : { model_choice: modelChoice }) };
       return await withAdmissionLock(() => this.#startAdmission(projectId, body, requestKey, signal), this.localEnv ?? process.env);
     } catch (error) { throw this.#startFailure(error, requestKey, parent); }
   }
@@ -781,6 +831,9 @@ export class VecteurClient {
       return { ...ack, parent_state_hash: body.parent_state_hash };
     } catch (error) {
       if (error.admission === "refused" || ["state_fork", "state_busy", ...OWNER_WORDED].includes(error.code)) admissionResolved(id, env);
+      if (error instanceof CliError && error.code === "state_fork" && body.act?.kind === "push") {
+        throw new CliError(error.code, `Project ${projectId} has moved since this study was pulled. ${pullAgain(projectId)}`);
+      }
       if (error instanceof CliError && ["state_fork", "state_busy"].includes(error.code)) {
         throw await this.#admissionRefused(error.code, projectId, body.parent_state_hash, signal);
       }
@@ -839,8 +892,8 @@ export class VecteurClient {
   }
 
   /** The blocking door: admit, follow to the terminal, return the record. */
-  async runSubmit(projectId, ask, onEvent = null, signal = undefined, parentStateHash = undefined, selections = undefined) {
-    const value = await this.runStart(projectId, ask, { requestKey: randomUUID(), parentStateHash, selections, signal });
+  async runSubmit(projectId, ask, onEvent = null, signal = undefined, parentStateHash = undefined, selections = undefined, { modelChoice } = {}) {
+    const value = await this.runStart(projectId, ask, { requestKey: randomUUID(), parentStateHash, selections, modelChoice, signal });
     try { return await this.runEvents(value.run_id, onEvent, signal); }
     catch (error) { throw admittedFailure(error, value.run_id); }
   }

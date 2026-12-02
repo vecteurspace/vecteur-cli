@@ -31,11 +31,11 @@ export function vendorArgv(vendor, mode, server = { command: "vecteur", args: ["
 export const shellLine = argv => argv.map(part => /^[\w@%+=:,./-]+$/.test(part) ? part : shellQuote(part)).join(" ");
 
 /** Run the vendor in this terminal; resolve with its exit code. A missing binary is a typed refusal. */
-export function runVendor(argv, env = process.env) {
+export function runVendor(argv, env = process.env, { cwd, signal } = {}) {
   // Ctrl+C belongs to the vendor while it owns the terminal; this process only waits.
   const ignore = () => {}; process.on("SIGINT", ignore);
   return new Promise((resolve, reject) => {
-    const child = spawn(argv[0], argv.slice(1), { stdio: "inherit", env });
+    const child = spawn(argv[0], argv.slice(1), { stdio: "inherit", env, cwd, signal });
     child.once("error", error => reject(error?.code === "ENOENT"
       ? new CliError("vendor_unavailable", `${argv[0]} is not installed or not on PATH. Install ${VENDORS[argv[0]]}, sign in with it, then run:\n  ${shellLine(argv)}`)
       : new CliError("vendor_failed", `${argv[0]} could not start: ${error?.code ?? "spawn failed"}`)));

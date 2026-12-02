@@ -22,6 +22,13 @@ const PAYLOADS = {
   study: p => CAS_REF.test(p.cas_ref),
   review: p => CAS_REF.test(p.cas_ref) && text(p.verdict),
   terminal: p => (p.defect === undefined || TERMINAL_DEFECTS.includes(p.defect)) && (p.usage === null || object(p.usage)),
+  // The host agent's whole task list (amendment 5 §3.1); a withdrawn run holds no items.
+  tasks: p => Array.isArray(p.items) && p.items.every(i => object(i) && text(i.id) && typeof i.subject === "string"
+    && ["pending", "in_progress", "completed"].includes(i.status)),
+  // One sub-agent or backgrounded command of a delegating turn, whole (amendment 5 §3.1); a withdrawn run keeps no words.
+  background: p => text(p.id) && typeof p.call_id === "string" && ["agent", "shell"].includes(p.type) && typeof p.name === "string"
+    && typeof p.title === "string" && ["running", "completed", "failed", "stopped"].includes(p.state)
+    && (p.tools === undefined || count(p.tools)) && (p.result === undefined || typeof p.result === "string"),
 };
 
 /** The runner numbers a run's events from 1 (runner/store.py `append`) and resumes after the Last-Event-ID it is sent. */

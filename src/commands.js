@@ -22,6 +22,8 @@ Ctrl+D on empty input saves and detaches; the cloud Run continues. /quit also ex
 
 const rows = [];
 const add = (name, description, run, options = {}) => rows.push({ name, description, run, ...options });
+// Kept, but out of /help and the palette until typed by name: /help all lists them (A5 §2.4).
+const HIDDEN = new Set(["drafts", "clear-files", "details", "copy", "name", "link", "unlink", "shortcuts"]);
 add("help", "Find commands and their purpose", (s, query) => s.message(help(query, s)), { argument: "[query]" });
 add("shortcuts", "All editing, navigation and Run keys", s => s.message(SHORTCUTS));
 add("status", "Account, Project, connection and current state", s => s.message(s.statusDetails()));
@@ -44,7 +46,7 @@ add("usage", "Read the Project's server-authored usage", async s => {
   const value = await client.customerCost(project.id);
   if (s.client === client && s.project === project) s.message(humanCost(value));
 }, { requires: "login" });
-add("settings", "Plain display, reduced motion and updates", async s => {
+add("config", "Plain display, reduced motion and updates", async s => {
   const key = await s.choose("Settings", [
     { label: "Display: rich or plain", value: "plain" }, { label: "Reduced motion", value: "reducedMotion" },
     { label: "Automatic updates for this installation", value: "updates" },
@@ -55,7 +57,7 @@ add("settings", "Plain display, reduced motion and updates", async s => {
     { label: key === "plain" ? "Plain / screen reader" : "Disabled", value: key === "plain" },
   ]);
   savePreferences({ [key]: value }, s.env); s.emit("preferences", preferences(s.env)); s.message("Preference saved.");
-});
+}, { aliases: ["settings"] });
 add("update", "Check or update this exact installation", async (s, argument) => {
   if (argument && argument !== "check") throw new CliError("usage_invalid", "Use /update or /update check");
   const { interactiveUpdate } = await import("./update.js"); return interactiveUpdate(s, { check: argument === "check" });
@@ -143,7 +145,7 @@ add("doctor", "Diagnose connection and installation", async s => {
   const result = await diagnose({ env: s.env, origin: s.origin, client, offline: s.offline });
   if (s.client === client && s.account === account) s.message(result.text);
 });
-export const COMMANDS = Object.freeze(rows.map(Object.freeze));
+export const COMMANDS = Object.freeze(rows.map(row => Object.freeze({ ...row, hidden: HIDDEN.has(row.name) })));
 export function unavailable(row, session) {
   if (!row.requires) return "";
   if (session.offline) return "Offline — /resume";
@@ -152,14 +154,17 @@ export function unavailable(row, session) {
   if (session.project?.role === "VIEWER") return "Read-only Project";
   return session.run?.open ? "" : "No running Run";
 }
-export function completions(query = "", session) {
+export function completions(query = "", session, all = false) {
   const text = query.replace(/^\//, "").toLowerCase();
-  return COMMANDS.filter(row => `${row.name} ${row.description}`.toLowerCase().includes(text))
+  return COMMANDS.filter(row => (all || !row.hidden || (text && row.name.startsWith(text)))
+    && `${row.name} ${row.description}`.toLowerCase().includes(text))
     .map(row => ({ ...row, disabled: session ? unavailable(row, session) : "" }))
     .sort((a, b) => Number(Boolean(a.disabled)) - Number(Boolean(b.disabled)) || Number(b.name === text) - Number(a.name === text));
 }
 export function help(query = "", session) {
-  return completions(query, session).map(row => `/${row.name}${row.argument ? " " + row.argument : ""} — ${row.description}${row.disabled ? ` (${row.disabled})` : ""}`).join("\n") + "\n/shortcuts lists every key. Esc twice cancels the current Run.";
+  const all = query.trim() === "all";
+  return completions(all ? "" : query, session, all).map(row => `/${row.name}${row.argument ? " " + row.argument : ""} — ${row.description}${row.disabled ? ` (${row.disabled})` : ""}`).join("\n")
+    + `\n${all ? "" : "/help all lists every command. "}/shortcuts lists every key. Esc twice cancels the current Run.`;
 }
 export const HELP = help();
 export async function command(session, input) {

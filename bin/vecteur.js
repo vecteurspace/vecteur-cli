@@ -2,8 +2,8 @@
 import { readFileSync } from "node:fs";
 
 import {
-  CliError, VecteurClient, admittedFailure, configuration, isStateHash, isTokenShaped, redact,
-  requestTimeout, resolveOrigin, shouldOpenBrowser, waitForDeviceAuthorization, isRequestKey,
+  CliError, VecteurClient, admittedFailure, configuration, isTokenShaped, redact,
+  requestTimeout, resolveOrigin, shouldOpenBrowser, waitForDeviceAuthorization,
 } from "../src/client.js";
 import {
   clearCredentials, credentialsPath, readCredentials, setCurrentOrigin, writeCredentials, selectProject,
@@ -12,6 +12,8 @@ import { downloadArtifact, exportRun } from "../src/download.js";
 import { humanProjects, resolveNamed, resolveRunProject, resolveWorkspace } from "../src/projects.js";
 import { canonicalJson, human, humanCost, humanWorkflow, humanWorkflows, progress } from "../src/format.js";
 import { openBrowser } from "../src/browser.js";
+import { ADVANCED, HELP, parseCommand } from "../src/grammar.js";
+import { printable } from "../src/status.js";
 
 function manifest() {
   return JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -41,165 +43,33 @@ function refuseOldNode() {
   }
 }
 
-function helpText(version) {
-  return `vecteur ${version}
-  login | logout | whoami | workflow list | workflow show <id> | project list | project create <name> [--workspace <name-or-id>] | project use <name-or-id> | project get <id> | run submit [-p <id>] -a <ask> [--parent <state-hash>] | run get <id> | run events <id> | run export <id> [--output <dir>] [-p <id>] | artifact get <id> [--output <path>] [-p <id>] | mcp
-  mcp setup claude|codex adds Vecteur to your Claude Code/Codex · handoff claude|codex opens it in this terminal with Vecteur attached
-  status | doctor | (bare vecteur opens an interactive session)
-  --help  --version  --json  --origin <url>  --no-browser  --offline  --plain  --no-color  --local  -p/--project  -a/--ask  --output <path>
-  update [--check] [--yes] [--origin <url>] updates the executing installation
-  run submit continues the Project's current head; --parent <state-hash> admits it only if that is still the head
-  run submit --no-wait --request-key K [--parent H|none] [--attach PATH…] -p ID -a ASK --json
-  --attach uploads selected files and their cleaned base names.
-  Claude Code/Codex recipe: submit --no-wait --parent H --request-key K --attach PATH…; run get / run events; run export
-`;
+/** A folder's own names (paths, its project) through the one filter (status.js): text, never a terminal control. */
+const shown = text => text.split("\n").map(printable).join("\n");
+
+function humanPushPreview(p) {
+  const list = (label, rows) => rows.length ? `  ${label} (${rows.length}): ${rows.slice(0, 20).join(", ")}${rows.length > 20 ? ", …" : ""}\n` : "";
+  return shown((p.parent === null
+    ? `First push to Project ${p.project_id}: it has no turn yet, so this folder becomes its first state.\n`
+      + `  studies the cloud turn checks with \`ve check\` (${p.studies.length}): ${p.studies.join(", ")}\n`
+      + "  your local history and approvals (.ve) do not travel: the cloud study starts with none\n"
+      + "  one Quick turn on your account adopts it; it is kept only if every study's check passes\n"
+    : `Push to Project ${p.project_id}, on the head it was pulled at (${p.parent}):\n`)
+    + `  one archive of ${p.bytes} bytes, ${p.sent.length} files (sha256 ${p.archive_sha256})\n`
+    + list("sent", p.sent) + list("changed since the pull", p.changed) + list("new", p.added) + list("deleted", p.deleted)
+    + list("unchanged, not sent, kept as the cloud holds them", p.kept)
+    + list("excluded, never sent", p.excluded.map(row => `${row.path} (${row.why})`)));
 }
 
-function writeStatus(env = process.env) {
-  const saved = readCredentials(env);
-  if (saved?.current) {
-    process.stdout.write(`${saved.current}\nnext: vecteur whoami\n`);
-  } else {
-    process.stdout.write("not logged in\nnext: vecteur login\n");
-  }
-}
-
-function parseCommand(argv) {
-  let args = [...argv];
-  const value = (candidate) => typeof candidate === "string" && candidate.length > 0 &&
-    !candidate.startsWith("-");
-  const takeFlag = (...names) => {
-    const indexes = args.flatMap((arg, i) => names.includes(arg) ? [i] : []);
-    if (indexes.length > 1) throw new CliError("usage_invalid", "Invalid command grammar");
-    if (indexes.length === 0) return false;
-    args = args.filter((_, i) => i !== indexes[0]);
-    return true;
-  };
-  const takeOption = (...names) => {
-    const indexes = args.flatMap((arg, i) => names.includes(arg) ? [i] : []);
-    if (indexes.length > 1) throw new CliError("usage_invalid", "Invalid command grammar");
-    if (indexes.length === 0) return undefined;
-    const index = indexes[0];
-    if (!value(args[index + 1])) throw new CliError("usage_invalid", "Invalid command grammar");
-    const option = args[index + 1];
-    args = args.filter((_, i) => i !== index && i !== index + 1);
-    return option;
-  };
-  const paths = [];
-  while (args.includes("--attach")) {
-    const index = args.indexOf("--attach");
-    let end = index + 1;
-    while (value(args[end])) paths.push(args[end++]);
-    if (end === index + 1) throw new CliError("usage_invalid", "--attach requires explicit paths");
-    args.splice(index, end - index);
-  }
-  const version = takeFlag("--version");
-  const help = takeFlag("--help");
-  const json = takeFlag("--json");
-  const origin = takeOption("--origin");
-  const noBrowser = takeFlag("--no-browser");
-  const offline = takeFlag("--offline");
-  const checkUpdate = takeFlag("--check"), yesUpdate = takeFlag("--yes");
-  const plain = takeFlag("--plain");
-  const noColor = takeFlag("--no-color");
-  const local = takeFlag("--local");
-  const projectId = takeOption("--project", "-p");
-  const ask = takeOption("--ask", "-a");
-  const workspace = takeOption("--workspace");
-  const output = takeOption("--output");
-  const parent = takeOption("--parent");
-  const noWait = takeFlag("--no-wait"), requestKey = takeOption("--request-key");
-  if (parent !== undefined && (!(isStateHash(parent) || noWait && parent === "none") || args[0] !== "run" || args[1] !== "submit")) {
-    throw new CliError("usage_invalid", "Invalid command grammar");
-  }
-  if (args.some((arg) => typeof arg === "string" && arg.startsWith("-"))) {
-    throw new CliError("usage_invalid", "Invalid command grammar");
-  }
-  if (version) return { kind: "version" };
-  if (help) return { kind: "help" };
-  if (noWait || requestKey !== undefined || paths.length) {
-    const common = !noBrowser && !offline && !checkUpdate && !yesUpdate && !plain && !noColor && !local
-      && workspace === undefined && output === undefined;
-    if (common && args.length === 2 && args[0] === "run" && args[1] === "submit" && noWait
-        && value(ask)) {
-      if (!isRequestKey(requestKey)) throw new CliError("request_key_invalid", "--request-key requires 8–64 letters, digits, _ or -");
-      return { kind: "run_start", projectId, ask, requestKey, parent: parent === "none" ? null : parent, paths, origin, json };
-    }
-    throw new CliError("usage_invalid", "Invalid command grammar");
-  }
-  if (args.length === 1 && args[0] === "update" && !json && !local && !offline && !plain && !noColor
-      && !noBrowser && projectId === undefined && ask === undefined && workspace === undefined && output === undefined && parent === undefined) {
-    return { kind: "update", origin, check: checkUpdate, yes: yesUpdate };
-  }
-  if (checkUpdate || yesUpdate) throw new CliError("usage_invalid", "--check and --yes apply only to update");
-  if (!args.length && !json && !local && projectId === undefined && ask === undefined
-      && workspace === undefined && output === undefined && parent === undefined) {
-    return { kind: "session", origin, noBrowser, plain, noColor, offline };
-  }
-  if (offline) throw new CliError("usage_invalid", "--offline applies only to an interactive session");
-  if (plain || noColor) throw new CliError("usage_invalid", "--plain and --no-color apply to an interactive session");
-  const extra = json || origin !== undefined || noBrowser || local
-    || projectId !== undefined || ask !== undefined || workspace !== undefined || output !== undefined;
-  if (args.length === 1 && ["status", "doctor"].includes(args[0]) && !extra) return { kind: args[0] };
-  if (args.length === 1 && args[0] === "mcp" && !extra) return { kind: "mcp" };
-  if (!extra && ((args.length === 3 && args[0] === "mcp" && args[1] === "setup") || (args.length === 2 && args[0] === "handoff"))) {
-    return { kind: "vendor", mode: args[0] === "mcp" ? "setup" : "handoff", vendor: args.at(-1) };
-  }
-  if (args[0] === "project" && projectId === undefined && ask === undefined && output === undefined
-      && !noBrowser && !local) {
-    if (args.length === 3 && args[1] === "create" && value(args[2])) {
-      return { kind: "project_create", name: args[2], workspace, origin, json };
-    }
-    if (workspace === undefined && args.length === 2 && args[1] === "list") {
-      return { kind: "project_list", origin, json };
-    }
-    if (workspace === undefined && args.length === 3 && args[1] === "use" && value(args[2])) {
-      return { kind: "project_use", name: args[2], origin, json };
-    }
-  }
-  if (args[0] === "workflow" && projectId === undefined && ask === undefined && output === undefined
-      && workspace === undefined && !noBrowser && !local) {
-    if (args.length === 2 && args[1] === "list") return { kind: "workflow_list", origin, json };
-    if (args.length === 3 && args[1] === "show" && value(args[2])) return { kind: "workflow_show", id: args[2], origin, json };
-  }
-  if (workspace !== undefined) throw new CliError("usage_invalid", "Invalid command grammar");
-  if (args.length === 1 && args[0] === "login" && !local
-      && projectId === undefined && ask === undefined && output === undefined) {
-    return { kind: "login", origin, noBrowser, json };
-  }
-  if (args.length === 1 && args[0] === "logout" && !noBrowser
-      && projectId === undefined && ask === undefined && output === undefined) {
-    return { kind: "logout", origin, local, json };
-  }
-  if (args.length === 1 && args[0] === "whoami" && !noBrowser && !local
-      && projectId === undefined && ask === undefined && output === undefined) {
-    return { kind: "whoami", origin, json };
-  }
-  if (noBrowser || local) throw new CliError("usage_invalid", "Invalid command grammar");
-  if (args.length === 3 && args[0] === "project" && args[1] === "get" && value(args[2])
-      && projectId === undefined && ask === undefined && output === undefined) {
-    return { kind: "project_get", id: args[2], origin, json };
-  }
-  if (args.length === 2 && args[0] === "run" && args[1] === "submit"
-      && (projectId === undefined || value(projectId)) && value(ask) && output === undefined) {
-    return { kind: "run_submit", projectId, ask, parent, origin, json };
-  }
-  if (args.length === 3 && args[0] === "run" && args[1] === "get" && value(args[2])
-      && projectId === undefined && ask === undefined && output === undefined) {
-    return { kind: "run_get", id: args[2], origin, json };
-  }
-  if (args.length === 3 && args[0] === "run" && args[1] === "events" && value(args[2])
-      && projectId === undefined && ask === undefined && output === undefined) {
-    return { kind: "run_events", id: args[2], origin, json };
-  }
-  if (args.length === 3 && args[0] === "run" && args[1] === "export" && value(args[2]) && ask === undefined) {
-    return { kind: "run_export", id: args[2], projectId, output, origin, json };
-  }
-  if (args.length === 3 && args[0] === "artifact" && args[1] === "get" && value(args[2])
-      && ask === undefined) {
-    return { kind: "artifact_get", id: args[2], projectId, output, origin, json };
-  }
-  throw new CliError("usage_invalid", "Invalid command grammar");
+/** `vecteur sync --share` in a Vecteur Cloud folder: what goes, in the page's words, before anything is sent. */
+function sharePreview(p) {
+  const list = (label, rows) => rows.length ? `  ${label} (${rows.length}): ${rows.slice(0, 12).join(", ")}${rows.length > 12 ? ", …" : ""}\n` : "";
+  const studies = p.studies.map(study => study === "." ? "here" : study).join(", ");
+  return shown(`Share with the team's project in Vecteur Cloud: ${p.sent.length} ${p.sent.length === 1 ? "file goes" : "files go"}`
+    + ` from the ${p.studies.length === 1 ? "study" : "studies"} ${studies}\n`
+    + list("changed", p.changed) + list("new", p.added) + list("deleted", p.deleted)
+    + list("not sent", p.excluded.filter(row => row.path !== ".vecteur").map(row => row.path))
+    + "  Vecteur Cloud reruns every study and keeps the folder only when each passes, on your account\n"
+    + "Nothing was sent. Share it: vecteur sync --share --yes\n");
 }
 
 /**
@@ -242,6 +112,8 @@ async function login(command, env = process.env) {
   }
   const path = writeCredentials({ origin, token: created.token }, env);
   const account = await new VecteurClient({ origin, token: created.token, timeout }).accountMe();
+  const { rememberEmail } = await import("../src/door.js");
+  rememberEmail({ origin, token: created.token }, account.email, env);   // VE_USER in a cloud-linked folder (A5 §2.4)
   process.stdout.write(command.json
     ? canonicalJson({ logged_in: true, origin, credentials: path, account })
     : `logged in to ${origin}\n${renderAccount(account, origin)}credentials: ${path}\n`);
@@ -291,6 +163,7 @@ async function whoami(command, env = process.env) {
   const config = configuration(env, undefined, command.origin);
   rememberOrigin(command.origin, config.origin, env);
   const account = await new VecteurClient(config).accountMe();
+  if (!env.VECTEUR_TOKEN) (await import("../src/door.js")).rememberEmail(config, account.email, env);
   process.stdout.write(command.json
     ? canonicalJson(account)
     : renderAccount(account, config.origin));
@@ -304,11 +177,39 @@ async function main() {
     return;
   }
   if (command.kind === "help") {
-    process.stdout.write(helpText(manifest().version));
+    process.stdout.write(command.topic === "advanced" ? ADVANCED : HELP);
     return;
   }
+  if (command.dir !== undefined && command.kind !== "study_push") {   // a push's dir is the folder sent, read from here
+    try { process.chdir(command.dir); } catch { throw new CliError("folder_unavailable", `Folder unavailable: ${command.dir}`); }
+  }
+  // An older spelling keeps working; a person at a terminal learns the new one, a script hears nothing.
+  if (command.alias && process.stderr.isTTY) process.stderr.write(`(now: ${command.alias})\n`);
+  const terminal = process.stdin.isTTY && process.stdout.isTTY && process.env.CI === undefined;
   if (command.kind === "status") {
-    writeStatus();
+    process.exitCode = await (await import("../src/status.js")).status(command);
+    return;
+  }
+  if (command.kind === "sync") {
+    const outcome = await (await import("../src/sync.js")).sync(command);
+    if (typeof outcome === "number") { process.exitCode = outcome; return; }
+    // A Vecteur Cloud folder shares by the existing push: what goes first, then sent only with --yes.
+    Object.assign(command, { kind: "study_push", dir: outcome.cloudPush, share: true });
+  }
+  if (["engine", "door", "print", "setup"].includes(command.kind)) {
+    const door = await import("../src/door.js");
+    if (command.kind === "door" && !terminal) {
+      if (command.prompt || command.agent || command.cloud || command.offline || command.plain || command.noColor
+          || command.origin || command.noBrowser || command.model || command.continue || command.resume) {
+        throw new CliError("terminal_required", "An interactive session needs a terminal; in scripts use vecteur -p \"<prompt>\"");
+      }
+      await (await import("../src/status.js")).status();
+      process.stdout.write("next: run vecteur in a terminal to start working here, or vecteur -p \"<prompt>\" in scripts\n");
+      return;
+    }
+    process.exitCode = command.kind === "engine" ? await door.engine(command.argv)
+      : command.kind === "setup" ? await door.setup(command.vendor)
+      : await door[command.kind](command);
     return;
   }
   if (command.kind === "doctor") {
@@ -318,30 +219,9 @@ async function main() {
     if (!result.ok) process.exitCode = 1;
     return;
   }
-  if (command.kind === "session") {
-    if (!process.stdin.isTTY || !process.stdout.isTTY || process.env.CI !== undefined) {
-      if (command.plain || command.noColor || command.origin || command.noBrowser || command.offline) {
-        throw new CliError("terminal_required", "Interactive options need a terminal; use existing subcommands for scripts");
-      }
-      writeStatus(); return;
-    }
-    const { startTerminal } = await import("../src/terminal.js");
-    await startTerminal(command);
-    return;
-  }
   if (command.kind === "update") {
     const { updateCommand } = await import("../src/update.js");
     await updateCommand(command);
-    return;
-  }
-  if (command.kind === "vendor") {
-    const { VENDORS, executingServer, runVendor, shellLine, vendorArgv } = await import("../src/vendors.js");
-    const argv = vendorArgv(command.vendor, command.mode, command.mode === "handoff" ? executingServer() : undefined);
-    process.stderr.write(command.mode === "setup"
-      ? `Adding Vecteur to ${VENDORS[command.vendor]} with its own command:\n  ${shellLine(argv)}\n`
-      : `Opening your ${VENDORS[command.vendor]} terminal with Vecteur attached for this session only.\n`
-        + `${VENDORS[command.vendor]} keeps its own login and billing; exit it to return here.\n`);
-    process.exitCode = await runVendor(argv);
     return;
   }
   if (command.kind === "mcp") {
@@ -419,6 +299,66 @@ async function main() {
       + value.files.map(file => `  ${file.path} · ${file.bytes} bytes${file.cas_ref ? " · verified" : ""}\n`).join(""));
     return;
   }
+  else if (command.kind === "study_pull") {
+    const { pull } = await import("../src/study.js");
+    value = await pull(client, command.projectId, command.into);
+    if (command.json) { process.stdout.write(canonicalJson(value)); return; }
+    const since = value.since_last_pull;
+    if (command.first) {                                // `vecteur sync <project> [dir]`: the page's words
+      process.stdout.write(`Took the team's project ${value.project_id} into ${value.directory}: ${value.files} files.\n`
+        + value.left_out.map(row => `  left out: ${row.path} (${row.reason})\n`).join("")
+        + (since ? `  since you last took it: ${since.changed.length} changed, ${since.deleted.length} deleted by the team\n` : "")
+        + `next: cd ${value.directory}; vecteur status; then vecteur (your agent, or Vecteur's)\n`);
+      return;
+    }
+    process.stdout.write(`Pulled Project ${value.project_id} at head ${value.head} into ${value.directory}\n`
+      + `  ${value.files} files, ${value.bytes} bytes; state digest ${value.state_digest}\n`
+      + value.left_out.map(row => `  left out: ${row.path} (${row.reason})\n`).join("")
+      + (since ? `  since your last pull (head ${since.head}): ${since.changed.length} changed, ${since.deleted.length} deleted on the cloud`
+        + (since.deleted.length ? `: ${since.deleted.join(", ")}` : "") + "\n" : "")
+      + `next: cd ${value.directory}; vecteur (your agent, or Vecteur's); then vecteur push\n`);
+    return;
+  }
+  else if (command.kind === "study_push") {
+    const study = await import("../src/study.js");
+    // A folder no pull made is a first push into the Project --project names (FIRST-PUSH-DESIGN); a pulled folder keeps
+    // its own Project, and another --project is refused, never a retarget. Every refusal here comes before any upload.
+    const first = command.projectId !== undefined && !study.hasMarker(command.dir);
+    const prepared = study.preparePush(command.dir, first ? study.firstMarker(config.origin, command.projectId) : undefined);
+    if (command.projectId !== undefined && prepared.pulled.project_id !== command.projectId) {
+      throw new CliError("push_foreign", `This folder was pulled from Project ${prepared.pulled.project_id}, not ${command.projectId}`);
+    }
+    if (first) await study.refuseUnlessEmpty(client, command.projectId, prepared.root);   // one read, no folder byte sent
+    const preview = { project_id: prepared.pulled.project_id, parent: prepared.pulled.head, bytes: prepared.archive.length,
+      archive_sha256: prepared.archive_sha256, sent: prepared.sent, changed: prepared.changed, added: prepared.added,
+      deleted: prepared.deleted, kept: prepared.kept, excluded: prepared.excluded, studies: prepared.studies };
+    if (!command.yes) {
+      process.stdout.write(command.json ? canonicalJson({ ...preview, sent_now: false }) : command.share ? sharePreview(preview)
+        : humanPushPreview(preview) + `Nothing was sent. Send it: vecteur push ${command.dir}${first ? ` --project ${command.projectId}` : ""} --yes\n`);
+      return;
+    }
+    if (!command.json) process.stdout.write(command.share ? sharePreview(preview).replace(/Nothing was sent.*\n$/, "") : humanPushPreview(preview));
+    const { ack, name } = await study.push(client, prepared);
+    const run = await client.runEvents(ack.run_id, onEvent);
+    const kept = run.terminal === "completed";
+    const after = kept ? null : await study.afterRefusal(client, prepared, ack.state_hash).catch(error => ({ error: error.code }));
+    if (command.json) {
+      process.stdout.write(canonicalJson({ ...preview, sent_now: true, archive: name, run_id: ack.run_id,
+        state_hash: ack.state_hash, terminal: run.terminal, kept, after_refusal: after }));
+    } else if (command.share && kept) {          // friction 10: what was shared and where, in the page's words; no hash
+      const moved = await study.afterKept(client, prepared, ack.state_hash).catch(() => ({ moved: false }));
+      const where = prepared.studies.map(name => name === "." ? "the study here" : name).join(", ");
+      process.stdout.write(`Shared with the team's project in Vecteur Cloud: ${where}. Vecteur Cloud reran it and kept it.\n`
+        + (moved.moved ? "" : "Another turn landed in the project since: take it again into a new folder to continue from it.\n"));
+    } else {
+      process.stdout.write(human(run, { projectId: preview.project_id, origin: config.origin }));
+      process.stdout.write(kept
+        ? `\nPushed and kept: Run ${ack.run_id}, head ${ack.state_hash}.\nnext: vecteur pull ${preview.project_id} <a new directory>\n`
+        : study.notKeptWords(ack.run_id, run, after));
+    }
+    if (!kept) process.exitCode = 1;
+    return;
+  }
   else if (command.kind === "run_start") {
     const projectId = await resolveRunProject(client, command.projectId);
     value = await client.runStartLocal(projectId, command.ask, { requestKey: command.requestKey,
@@ -452,8 +392,7 @@ async function main() {
 function lifecycleInvocation(argv) {
   const tokens = [];
   let noWait = false;
-  const options = new Set(["--origin", "--project", "-p", "--ask", "-a", "--workspace", "--output", "--parent",
-    "--request-key"]);
+  const options = new Set(["--origin", "--project", "--ask", "-a", "--workspace", "--output", "--parent", "--request-key"]);
   for (let i = 0; i < argv.length; i++) {
     if (options.has(argv[i])) { i++; continue; }
     if (argv[i] === "--no-wait") { noWait = true; continue; }
@@ -474,6 +413,7 @@ main().catch((error) => {
   const details = Object.fromEntries(["run_id", "request_key", "parent_state_hash"]
     .filter(field => error instanceof CliError && Object.hasOwn(error, field))
     .map(field => [field, typeof error[field] === "string" ? redact(error[field]) : error[field]]));
-  process.stderr.write(structured ? canonicalJson({ code, message, ...details }) : `${code}: ${message}\n`);
+  // A refusal said to a person (a team act) is its one sentence alone, never its code (C22); scripts read the code elsewhere.
+  process.stderr.write(structured ? canonicalJson({ code, message, ...details }) : `${error?.said ? "" : `${code}: `}${message}\n`);
   process.exitCode = code === "usage_invalid" ? 2 : 1;
 });

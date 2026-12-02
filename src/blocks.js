@@ -47,13 +47,14 @@ export function artifactRows(artifacts) {
   });
 }
 
-/** Pure, replay-safe projection: one block per tool call (with its result once it arrived), one for the terminal,
- * and one for any event kind this build does not know. A block is committed once nothing before it is still running. */
+/** Pure, replay-safe projection: one block per tool call (with its result once it arrived), one per sub-agent or
+ * backgrounded command (its latest state), one for the terminal, and one for any event kind this build does not know.
+ * A block is committed once nothing before it is still running. */
 export function runBlocks(run) {
   if (!run) return [];
   const events = [...(run.events ?? [])].sort((a, b) => a.seq - b.seq);
   const closed = events.some(event => event.kind === "terminal");
-  const byCall = new Map(), blocks = [];
+  const byCall = new Map(), byItem = new Map(), blocks = [];
   for (const event of events) {
     const payload = event.payload;
     if (event.kind === "tool_call") {
@@ -63,6 +64,11 @@ export function runBlocks(run) {
     } else if (event.kind === "tool_result") {
       const block = byCall.get(payload.call_id);
       if (block && !block.result) block.result = payload;
+    } else if (event.kind === "background") {
+      const known = byItem.get(payload.id);              // each event holds the item whole: the latest wins, in place
+      if (known) known.item = payload;
+      else { const block = { kind: "background", key: `${run.run_id}:background:${payload.id}`, seq: event.seq, item: payload };
+        byItem.set(payload.id, block); blocks.push(block); }
     } else if (event.kind === "terminal") {
       blocks.push({ kind: "terminal", key: `${run.run_id}:terminal`, seq: event.seq, state: payload.state,
         lines: terminalBlockLines({ ...run, terminal: payload.state }) });
@@ -72,7 +78,7 @@ export function runBlocks(run) {
   }
   let waiting = false, number = 0;
   for (const block of blocks) {
-    waiting ||= block.kind === "tool" && !block.result && !closed;
+    waiting ||= (block.kind === "tool" && !block.result || block.kind === "background" && block.item.state === "running") && !closed;
     block.committed = !waiting;
     block.number = ++number;
   }
@@ -84,6 +90,17 @@ const TOOL_LABEL = tool => String(tool).charAt(0).toUpperCase() + String(tool).s
 /** `{tool, title, status, rows}`; `full` adds the call's input and the result excerpt. */
 export function blockContent(block, { full = false } = {}) {
   if (block.kind === "terminal") return { title: `Terminal: ${block.state}`, rows: block.lines, status: block.state };
+  if (block.kind === "background") {
+    const { item } = block;
+    const status = item.type === "shell" && item.state === "running" ? "still running" : item.state;
+    const rows = [];
+    if (item.type === "agent" && Number.isInteger(item.tools)) rows.push(`${item.tools} ${item.tools === 1 ? "tool" : "tools"}`);
+    if (item.state === "running" && item.activity) rows.push(item.activity);
+    if (item.unexpected) rows.push("not allowed by this Project's setting");
+    // The verifier's reply is its words, never a status of the study (the study's check holds those).
+    if (item.result && (full || item.state === "failed")) rows.push(item.state === "failed" ? item.result : `Reply (not a status): ${item.result}`);
+    return { tool: item.type === "shell" ? "Command" : `Agent ${item.name}`, title: item.title, status, rows };
+  }
   if (block.kind === "unknown") return { title: `Unknown event kind: ${block.eventKind}`, rows: ["This CLI cannot read it; next: vecteur update"], status: "unknown" };
   const { call, result } = block;
   const status = result ? (result.ok ? "ok" : "failed") : block.committed ? "no result recorded" : "running";

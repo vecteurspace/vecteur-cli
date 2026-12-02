@@ -23,12 +23,12 @@ const TRANSIENT = new Set(["request_failed", "request_timeout", "terminal_invali
 
 /** One cloud session, two real renderers. It owns no terminal, device or native-agent runtime. */
 export class Session extends EventEmitter {
-  constructor({ cwd = process.cwd(), env = process.env, origin, noBrowser = false, offline = false, clientFactory = config => new VecteurClient(config) } = {}) {
+  constructor({ cwd = process.cwd(), env = process.env, origin, noBrowser = false, offline = false, model = null, clientFactory = config => new VecteurClient(config) } = {}) {
     super();
     this.cwd = cwd; this.env = env; this.noBrowser = noBrowser; this.clientFactory = clientFactory;
     this.origin = resolveOrigin(env, undefined, origin);
     this.status = "Starting"; this.draft = ""; this.project = null; this.run = null; this.binding = null;
-    this.attachments = []; this.model = null; this.depth = null; this.closed = false; this.busy = false;
+    this.attachments = []; this.model = model; this.depth = null; this.closed = false; this.busy = false;
     this.followController = null; this.prompt = null; this.generation = 0;
     this.lifecycle = new AbortController();
     this.offline = offline; this.loginGeneration = 0; this.promptGeneration = 0;
