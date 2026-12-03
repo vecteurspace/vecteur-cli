@@ -2,7 +2,7 @@
   "files": {
     ".github/workflows/release.yml": {
       "mode": 420,
-      "sha256": "59db3811c042d9ee67176ce16567bb57fd1b1f16d254a74222ab965c748375a2"
+      "sha256": "e705bb1bd2ea2b35b5215d0d729e938e49dc78831aacb840bb8e078defaa0ae9"
     },
     ".release/verify.py": {
       "mode": 420,
@@ -18,7 +18,7 @@
     },
     "package.json": {
       "mode": 420,
-      "sha256": "33e06cc25b1bc4fa7341f5749dac79f173fd81cd0175adbe1038c541a5259928"
+      "sha256": "42f2b645ec3548d30bf3242ddd96dfcae5af3c853476c12588336e79ddc90319"
     },
     "src/blocks.js": {
       "mode": 420,
@@ -38,7 +38,7 @@
     },
     "src/contract.js": {
       "mode": 420,
-      "sha256": "1b2b334f17efa30398b98a341bc2545dc33b354198aaf8267362baaa52577f7b"
+      "sha256": "b5ba673bb7a5adf779253e3c73757620ef89ba0ceed4fecba163536c829dac0b"
     },
     "src/credentials.js": {
       "mode": 420,
@@ -106,7 +106,7 @@
     },
     "src/status.js": {
       "mode": 420,
-      "sha256": "e24618038dce599b034ee5a8ff5959aedfb4b36dffe1ce4385f648a9b1560aa5"
+      "sha256": "0f0b397e95653da8e71db15d3d85c6356ba40e120be8e67dc6c2d40afcaab474"
     },
     "src/stop-words.js": {
       "mode": 420,
@@ -147,13 +147,13 @@
   },
   "release": {
     "cli": {
-      "contract_identity": "api-sha256:811f3101302ec472ef3ee1eada0212bab6b6fb841848938c70db26044b90e778;run-wire-sha256:59680d35114dabeb8993f173bf40411eb966a127c2edab3db5c607a55d3791bf",
-      "integrity": "sha512-lhpejW//lrk9TLQ3TpiLP3T89PaeD43ZhpXGuDGEjXHHcVwdlRqwac6JHEzkIXtm/AI29zjtdll4PkHGcDPHRg==",
+      "contract_identity": "api-sha256:be27d667fd4c7b7b0b9faab06da6b437bc6f73ea11753e49633b0b79d5ee6304;run-wire-sha256:cae5017212512588f9ca2320ee348a92f39131505ef386d0733181d0cf4a2c3d",
+      "integrity": "sha512-rEN6rAdlIQ66+ZLUI3+7m2/sCjxF4ao3FdPz6hcQy8Aqk/sxJxU8Dauo/Onk0U4XNSAw9pDxfqYsp9+ngI3u8g==",
       "package": "@vecteur/cli",
-      "version": "0.17.0"
+      "version": "0.17.5"
     },
     "schema": "release-cli.v1",
-    "tag": "v7.1.0"
+    "tag": "v7.2.0"
   },
   "tracked": [
     ".github/workflows/release.yml",

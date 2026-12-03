@@ -185,7 +185,9 @@ export function renderStatus(doc, { copy = null, reader = "", ascii = false, wid
   if (receipt) {
     rec.push(`${receipt.from === "check" ? "What the last check moved" : "Rerun in the background"} · ${timeWord(receipt.time)}`.replace(/ · $/, ""));
     for (const r of receipt.studies.slice(0, 2)) {
-      const req = id => { const row = rows.find(x => x.id === id); return row?.label || row?.text || words(id); };
+      // A requirement is (study, id): this study's row, else the one row of that id, never another study's (Y1).
+      const req = id => { const same = rows.filter(x => x.id === id), row = same.find(x => x.study === r.study) ?? (same.length === 1 ? same[0] : undefined);
+        return row?.label || row?.text || words(id); };
       const moved = [...(r.requirements ?? []).map(x => `${LABELS.verdict[x.new] ?? num(x.new)} (was ${LABELS.verdict[x.old] ?? num(x.old)}): ${req(x.id)}`),
         ...[...(r.inputs ?? []), ...(r.results ?? [])].map(x => `${designRow(doc, x.id)?.label ?? words(x.id)} ${num(x.old)} → ${num(x.new)}`)];
       const state = r.state === "not rerun yet" ? "not rerun yet" : r.state === "changing" ? "edited while it ran" : stateWord(r.state);
