@@ -39,6 +39,37 @@ export const keepUnits = (text) => text.replace(FIGURE_UNIT, '$1\u00a0');
 export function inlinePlain(inline) {
     return inline.map((token) => token.text).join('');
 }
+const SENTENCE_END = /[.!?؟۔]["'’”»)\]]*(\s+)(?=(?:["'‘“(]|«\s?)?[\p{Lu}\p{Lt}\p{Lo}])|[。！？][”」』）]*(\s*)(?=\S)/gu;
+const NOT_AN_END = /(?:(?:^|[^\p{L}])(?:\p{L}\.)+\p{L}|^\s*\p{Lu}|(?:^|[^\p{L}])\p{Lu}\.\s+\p{Lu})$/u;
+const ABBREVIATION = /(?:^|[^\p{L}])(?:vs|cf|ca|approx|env|resp|incl|fig|eq|mr|mrs|ms|dr|prof|st|sr|jr)$/iu;
+const LEAD_LIMIT = 240;
+export function leadSentence(inline) {
+    if (!inline.length || inline[0].kind === 'strong' || !inlinePlain(inline).trim())
+        return null;
+    const worded = (tokens) => tokens.some((token) => token.kind !== 'image' && /[\p{L}\p{N}]/u.test(token.text));
+    for (let at = 0; at < inline.length; at += 1) {
+        const token = inline[at];
+        if (token.kind !== 'text' && token.kind !== 'strong' && token.kind !== 'em')
+            continue;
+        for (const found of token.text.matchAll(SENTENCE_END)) {
+            const index = found.index ?? 0;
+            const before = inlinePlain(inline.slice(0, at)) + token.text.slice(0, index);
+            if (token.text[index] === '.' && (NOT_AN_END.test(before) || ABBREVIATION.test(before)))
+                continue;
+            const space = found[1] ?? found[2] ?? '';
+            const end = index + found[0].length - space.length;
+            const head = token.text.slice(0, end), tail = token.text.slice(end + space.length);
+            const lead = [...inline.slice(0, at), { ...token, text: head }];
+            if (!worded(lead))
+                return null;
+            return {
+                lead,
+                rest: [...(space ? [{ kind: 'text', text: space }] : []), ...(tail ? [{ ...token, text: tail }] : []), ...inline.slice(at + 1)],
+            };
+        }
+    }
+    return worded(inline) && inlinePlain(inline).trim().length <= LEAD_LIMIT ? { lead: inline, rest: [] } : null;
+}
 const INLINE_PATTERN = /(!\[[^\]]*\]\([^)\s]+\)|`[^`]+`|\[[^\]\n]+\]\([^)\s]+\)|\*\*[^*]+\*\*|\*[^*]+\*|\$[A-Za-z_][A-Za-z0-9_.]*\$)/g;
 const LINK_TOKEN = /^\[([^\]\n]+)\]\(([^)\s]+)\)$/;
 const IMAGE_TOKEN = /^!\[([^\]]*)\]\(([^)\s]+)\)$/;

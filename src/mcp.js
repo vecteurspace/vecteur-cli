@@ -60,7 +60,6 @@ const projectOutput = z.object({
   members: z.array(memberOutput),
   created_at: z.number().int().safe(), updated_at: z.number().int().safe(),
   engine: z.enum(["v5", "v6"]).optional(),
-  study_engine: z.enum(["on", "off"]).optional(),
   delegation: z.enum(["on", "verifier", "off"]).optional(),
 }).strict();
 // The owner's RunRecord, field for field; identity, state and events are checked, usage is the owner's object as served.

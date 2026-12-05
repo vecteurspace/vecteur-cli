@@ -273,7 +273,7 @@ async function main() {
     ]);
     value = { projects, active_projects: account.entitlements.active_projects,
       selected_project_id: config.projectId ?? null, storage };
-    process.stdout.write(command.json ? canonicalJson(value) : humanProjects(value));
+    process.stdout.write(command.json ? canonicalJson(value) : humanProjects(value, account.organization_role));
     return;
   } else if (command.kind === "project_create") {
     const account = await client.accountMe();
