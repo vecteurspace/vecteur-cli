@@ -112,7 +112,7 @@ export async function startTerminal(options = {}, { stdin = process.stdin, stdou
   let theme = initialTheme; const reported = {};
   const isPlain = () => !rich || ((stdout.columns ?? 80) < 40 || (stdout.rows ?? 24) < 8);
   const writer = new TerminalWriter(stdout, isPlain());
-  const session = new Session({ ...options, env });
+  const session = new Session({ ...options, env, answers: stdin.isTTY === true });
   const input = new ComposerInput();
   session.terminalFlags = [...(options.plain ? ["--plain"] : []), ...(options.noColor ? ["--no-color"] : [])];
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));

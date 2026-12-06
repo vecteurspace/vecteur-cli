@@ -23,7 +23,7 @@ Ctrl+D on empty input saves and detaches; the cloud Run continues. /quit also ex
 const rows = [];
 const add = (name, description, run, options = {}) => rows.push({ name, description, run, ...options });
 // Kept, but out of /help and the palette until typed by name: /help all lists them (A5 §2.4).
-const HIDDEN = new Set(["drafts", "clear-files", "details", "copy", "name", "link", "unlink", "shortcuts"]);
+const HIDDEN = new Set(["drafts", "clear-files", "details", "copy", "name", "link", "unlink", "shortcuts", "choices"]);
 add("help", "Find commands and their purpose", (s, query) => s.message(help(query, s)), { argument: "[query]" });
 add("shortcuts", "All editing, navigation and Run keys", s => s.message(SHORTCUTS));
 add("status", "Account, Project, connection and current state", s => s.message(s.statusDetails()));
@@ -126,6 +126,7 @@ add("download", "Save and verify a result file", (s, argument) => {
 add("export", "Export the answer, Run record and verified files to a new folder", (s, path) => s.exportRun(path || undefined), { argument: "[folder]", requires: "login" });
 add("copy", "Copy the exact answer or save it to a new file", (s, path) => s.copy(path || undefined), { argument: "[path]" });
 add("verify", "A second agent recomputes the study's deciding numbers; asks before spending", s => s.verify(), { requires: "edit" });
+add("choices", "Choices the last answer rests on that you did not give; a separate reading, up to USD 0.10", s => s.choicesCard(), { requires: "edit" });
 add("cancel", "Request cancellation; keep completed work", s => s.cancel(), { requires: "run" });
 add("details", "Read the current or numbered block in full", (s, argument) => {
   const blocks = runBlocks(s.run);

@@ -13,7 +13,6 @@ import { humanProjects, resolveNamed, resolveRunProject, resolveWorkspace } from
 import { canonicalJson, human, humanCost, humanWorkflow, humanWorkflows, progress } from "../src/format.js";
 import { openBrowser } from "../src/browser.js";
 import { ADVANCED, HELP, parseCommand } from "../src/grammar.js";
-import { printable } from "../src/status.js";
 
 function manifest() {
   return JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -41,35 +40,6 @@ function refuseOldNode() {
     throw new CliError("node_version_unsupported",
       `Node ${process.versions.node} is below engines.node ${declared}`);
   }
-}
-
-/** A folder's own names (paths, its project) through the one filter (status.js): text, never a terminal control. */
-const shown = text => text.split("\n").map(printable).join("\n");
-
-function humanPushPreview(p) {
-  const list = (label, rows) => rows.length ? `  ${label} (${rows.length}): ${rows.slice(0, 20).join(", ")}${rows.length > 20 ? ", …" : ""}\n` : "";
-  return shown((p.parent === null
-    ? `First push to Project ${p.project_id}: it has no turn yet, so this folder becomes its first state.\n`
-      + `  studies the cloud turn checks with \`ve check\` (${p.studies.length}): ${p.studies.join(", ")}\n`
-      + "  your local history and approvals (.ve) do not travel: the cloud study starts with none\n"
-      + "  one Quick turn on your account adopts it; it is kept only if every study's check passes\n"
-    : `Push to Project ${p.project_id}, on the head it was pulled at (${p.parent}):\n`)
-    + `  one archive of ${p.bytes} bytes, ${p.sent.length} files (sha256 ${p.archive_sha256})\n`
-    + list("sent", p.sent) + list("changed since the pull", p.changed) + list("new", p.added) + list("deleted", p.deleted)
-    + list("unchanged, not sent, kept as the cloud holds them", p.kept)
-    + list("excluded, never sent", p.excluded.map(row => `${row.path} (${row.why})`)));
-}
-
-/** `vecteur sync --share` in a Vecteur Cloud folder: what goes, in the page's words, before anything is sent. */
-function sharePreview(p) {
-  const list = (label, rows) => rows.length ? `  ${label} (${rows.length}): ${rows.slice(0, 12).join(", ")}${rows.length > 12 ? ", …" : ""}\n` : "";
-  const studies = p.studies.map(study => study === "." ? "here" : study).join(", ");
-  return shown(`Share with the team's project in Vecteur Cloud: ${p.sent.length} ${p.sent.length === 1 ? "file goes" : "files go"}`
-    + ` from the ${p.studies.length === 1 ? "study" : "studies"} ${studies}\n`
-    + list("changed", p.changed) + list("new", p.added) + list("deleted", p.deleted)
-    + list("not sent", p.excluded.filter(row => row.path !== ".vecteur").map(row => row.path))
-    + "  Vecteur Cloud reruns every study and keeps the folder only when each passes, on your account\n"
-    + "Nothing was sent. Share it: vecteur sync --share --yes\n");
 }
 
 /**
@@ -112,8 +82,6 @@ async function login(command, env = process.env) {
   }
   const path = writeCredentials({ origin, token: created.token }, env);
   const account = await new VecteurClient({ origin, token: created.token, timeout }).accountMe();
-  const { rememberEmail } = await import("../src/door.js");
-  rememberEmail({ origin, token: created.token }, account.email, env);   // VE_USER in a cloud-linked folder (A5 §2.4)
   process.stdout.write(command.json
     ? canonicalJson({ logged_in: true, origin, credentials: path, account })
     : `logged in to ${origin}\n${renderAccount(account, origin)}credentials: ${path}\n`);
@@ -163,7 +131,6 @@ async function whoami(command, env = process.env) {
   const config = configuration(env, undefined, command.origin);
   rememberOrigin(command.origin, config.origin, env);
   const account = await new VecteurClient(config).accountMe();
-  if (!env.VECTEUR_TOKEN) (await import("../src/door.js")).rememberEmail(config, account.email, env);
   process.stdout.write(command.json
     ? canonicalJson(account)
     : renderAccount(account, config.origin));
@@ -187,12 +154,12 @@ async function main() {
   // What an automatic update runs again: this argv from this folder, before -C moves it.
   command.launch = { ...update.launchOf(process.argv.slice(2), process.cwd()), noAutoUpdate: !!command.noAutoUpdate };
   if (command.noAutoUpdate) process.env.VECTEUR_NO_AUTO_UPDATE = "1";      // the tabs and agents this start opens inherit it
+  if (command.noObserve) process.env.VECTEUR_NO_OBSERVE = "1";               // and this: no session of this start is noted
   started = command;
-  if (command.dir !== undefined && command.kind !== "study_push") {   // a push's dir is the folder sent, read from here
+  if (command.kind === "moved") throw new CliError("verb_moved", await movedSentence(command));   // nothing is read or sent
+  if (command.dir !== undefined) {
     try { process.chdir(command.dir); } catch { throw new CliError("folder_unavailable", `Folder unavailable: ${command.dir}`); }
   }
-  // An older spelling keeps working; a person at a terminal learns the new one, a script hears nothing.
-  if (command.alias && process.stderr.isTTY) process.stderr.write(`(now: ${command.alias})\n`);
   const terminal = process.stdin.isTTY && process.stdout.isTTY && process.env.CI === undefined;
   // A start at a terminal checks for a newer release in the background, for the next start; scripts never do.
   if (update.startsAutoUpdate(command.kind, terminal)) update.startAutoUpdate({ origin: command.origin });
@@ -201,34 +168,20 @@ async function main() {
     else process.stdout.write(`${(await import("../src/statusline.js")).statusline()}\n`);
     return;
   }
+  if (command.kind === "observe") {                       // local only: nothing is sent (observed.js)
+    process.exitCode = await (await import("../src/observed.js")).observe(command);
+    return;
+  }
   if (command.kind === "tabs") {
     process.exitCode = await (await import("../src/tabs.js")).tabs();
     process.exit();                      // the agents' terminals are closed; nothing else may hold the process open
   }
-  if (command.kind === "status") {
-    process.exitCode = await (await import("../src/status.js")).status(command);
-    return;
-  }
-  if (command.kind === "sync") {
-    const outcome = await (await import("../src/sync.js")).sync(command);
-    if (typeof outcome === "number") { process.exitCode = outcome; return; }
-    // A Vecteur Cloud folder shares by the existing push: what goes first, then sent only with --yes.
-    Object.assign(command, { kind: "study_push", dir: outcome.cloudPush, share: true });
-  }
-  if (["engine", "door", "print", "setup"].includes(command.kind)) {
+  if (["door", "print", "setup"].includes(command.kind)) {
     const door = await import("../src/door.js");
     if (command.kind === "door" && !terminal) {
-      if (command.prompt || command.agent || command.cloud || command.offline || command.plain || command.noColor
-          || command.origin || command.noBrowser || command.model || command.continue || command.resume) {
-        throw new CliError("terminal_required", "An interactive session needs a terminal; in scripts use vecteur -p \"<prompt>\"");
-      }
-      await (await import("../src/status.js")).status();
-      process.stdout.write("next: run vecteur in a terminal to start working here, or vecteur -p \"<prompt>\" in scripts\n");
-      return;
+      throw new CliError("terminal_required", "An interactive session needs a terminal; in scripts use vecteur -p \"<prompt>\"");
     }
-    process.exitCode = command.kind === "engine" ? await door.engine(command.argv)
-      : command.kind === "setup" ? await door.setup(command.vendor)
-      : await door[command.kind](command);
+    process.exitCode = command.kind === "setup" ? await door.setup(command.vendor) : await door[command.kind](command);
     return;
   }
   if (command.kind === "doctor") {
@@ -322,61 +275,11 @@ async function main() {
     const { pull } = await import("../src/study.js");
     value = await pull(client, command.projectId, command.into);
     if (command.json) { process.stdout.write(canonicalJson(value)); return; }
-    const since = value.since_last_pull;
-    if (command.first) {                                // `vecteur sync <project> [dir]`: the page's words
-      process.stdout.write(`Took the team's project ${value.project_id} into ${value.directory}: ${value.files} files.\n`
-        + value.left_out.map(row => `  left out: ${row.path} (${row.reason})\n`).join("")
-        + (since ? `  since you last took it: ${since.changed.length} changed, ${since.deleted.length} deleted by the team\n` : "")
-        + `next: cd ${value.directory}; vecteur status; then vecteur (your agent, or Vecteur's)\n`);
-      return;
-    }
-    process.stdout.write(`Pulled Project ${value.project_id} at head ${value.head} into ${value.directory}\n`
-      + `  ${value.files} files, ${value.bytes} bytes; state digest ${value.state_digest}\n`
+    const since = value.since_last_pull;                // `vecteur sync <project> [dir]`: the page's words
+    process.stdout.write(`Took the team's project ${value.project_id} into ${value.directory}: ${value.files} files.\n`
       + value.left_out.map(row => `  left out: ${row.path} (${row.reason})\n`).join("")
-      + (since ? `  since your last pull (head ${since.head}): ${since.changed.length} changed, ${since.deleted.length} deleted on the cloud`
-        + (since.deleted.length ? `: ${since.deleted.join(", ")}` : "") + "\n" : "")
-      + `next: cd ${value.directory}; vecteur (your agent, or Vecteur's); then vecteur push\n`);
-    return;
-  }
-  else if (command.kind === "study_push") {
-    const study = await import("../src/study.js");
-    // A folder no pull made is a first push into the Project --project names (FIRST-PUSH-DESIGN); a pulled folder keeps
-    // its own Project, and another --project is refused, never a retarget. Every refusal here comes before any upload.
-    const first = command.projectId !== undefined && !study.hasMarker(command.dir);
-    const prepared = study.preparePush(command.dir, first ? study.firstMarker(config.origin, command.projectId) : undefined);
-    if (command.projectId !== undefined && prepared.pulled.project_id !== command.projectId) {
-      throw new CliError("push_foreign", `This folder was pulled from Project ${prepared.pulled.project_id}, not ${command.projectId}`);
-    }
-    if (first) await study.refuseUnlessEmpty(client, command.projectId, prepared.root);   // one read, no folder byte sent
-    const preview = { project_id: prepared.pulled.project_id, parent: prepared.pulled.head, bytes: prepared.archive.length,
-      archive_sha256: prepared.archive_sha256, sent: prepared.sent, changed: prepared.changed, added: prepared.added,
-      deleted: prepared.deleted, kept: prepared.kept, excluded: prepared.excluded, studies: prepared.studies };
-    if (!command.yes) {
-      process.stdout.write(command.json ? canonicalJson({ ...preview, sent_now: false }) : command.share ? sharePreview(preview)
-        : humanPushPreview(preview) + `Nothing was sent. Send it: vecteur push ${command.dir}${first ? ` --project ${command.projectId}` : ""} --yes\n`);
-      return;
-    }
-    if (!command.json) process.stdout.write(command.share ? sharePreview(preview).replace(/Nothing was sent.*\n$/, "") : humanPushPreview(preview));
-    const { ack, name } = await study.push(client, prepared);
-    // Acknowledged: a failure of the follow names the admitted Run, so no update sends the push again.
-    const run = await client.runEvents(ack.run_id, onEvent).catch(error => { throw admittedFailure(error, ack.run_id); });
-    const kept = run.terminal === "completed";
-    const after = kept ? null : await study.afterRefusal(client, prepared, ack.state_hash).catch(error => ({ error: error.code }));
-    if (command.json) {
-      process.stdout.write(canonicalJson({ ...preview, sent_now: true, archive: name, run_id: ack.run_id,
-        state_hash: ack.state_hash, terminal: run.terminal, kept, after_refusal: after }));
-    } else if (command.share && kept) {          // friction 10: what was shared and where, in the page's words; no hash
-      const moved = await study.afterKept(client, prepared, ack.state_hash).catch(() => ({ moved: false }));
-      const where = prepared.studies.map(name => name === "." ? "the study here" : name).join(", ");
-      process.stdout.write(`Shared with the team's project in Vecteur Cloud: ${where}. Vecteur Cloud reran it and kept it.\n`
-        + (moved.moved ? "" : "Another turn landed in the project since: take it again into a new folder to continue from it.\n"));
-    } else {
-      process.stdout.write(human(run, { projectId: preview.project_id, origin: config.origin }));
-      process.stdout.write(kept
-        ? `\nPushed and kept: Run ${ack.run_id}, head ${ack.state_hash}.\nnext: vecteur pull ${preview.project_id} <a new directory>\n`
-        : study.notKeptWords(ack.run_id, run, after));
-    }
-    if (!kept) process.exitCode = 1;
+      + (since ? `  since you last took it: ${since.changed.length} changed, ${since.deleted.length} deleted by the team\n` : "")
+      + `next: cd ${value.directory}; then vecteur (your agent, or Vecteur's)\n`);
     return;
   }
   else if (command.kind === "run_start") {
@@ -406,6 +309,18 @@ async function main() {
   } catch (error) {
     throw command.kind === "run_submit" ? admittedFailure(error, value.run_id) : error;
   }
+}
+
+/** For one release (v8.2 row 2e): a verb that left, and what works instead. An engine verb names the engine where this
+ * computer has one (`ve` on PATH, or inside an agent's plugin, run with sh); without one it says the engine is not
+ * reached through vecteur. */
+async function movedSentence(command) {
+  if (!command.engine) return command.sentence;
+  const { engineCommand } = await import("../src/door.js");
+  const ve = await engineCommand(process.cwd(), process.env).catch(() => null);
+  if (!ve) return `\`${command.verb}\` is no longer available: the engine is not reached through \`vecteur\`.`;
+  const run = ve.length === 1 ? `ve ${command.engine}` : `${ve.join(" ")} ${command.engine}`;
+  return `\`${command.verb}\` moved: run \`${run}\`.`;
 }
 
 // The detached door (`run submit --no-wait`) reports failures as JSON; option values are skipped when identifying it.
@@ -439,5 +354,5 @@ main().catch(async (error) => {
   // A refusal said to a person (a team act) is its one sentence alone, never its code (C22); scripts read the code elsewhere.
   process.stderr.write(structured ? canonicalJson({ code, message, ...details }) : `${error?.said ? "" : `${code}: `}${message}\n`);
   if (fix?.hint && !structured) process.stderr.write(`${fix.hint}\n`);
-  process.exitCode = code === "usage_invalid" ? 2 : 1;
+  process.exitCode = code === "usage_invalid" || code === "verb_moved" ? 2 : 1;
 });

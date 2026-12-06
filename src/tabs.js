@@ -6,8 +6,9 @@ import { basename, join, resolve } from "node:path";
 import stringWidth from "string-width";
 
 import { CliError } from "./errors.js";
-import { agentArgv, agentState, engineEnv, firstTime, linkedProject, onPath } from "./door.js";
-import { banner, claudeInside, refreshStatus } from "./inside.js";
+import { agentArgv, agentState, firstTime, onPath } from "./door.js";
+import { OBSERVE_NOTICE, banner, claudeInside, refreshStatus } from "./inside.js";
+import { notedSince } from "./observe.js";
 import { VENDORS, executingServer } from "./vendors.js";
 import { DEFAULT_THEME, reportedTheme, style } from "./tui/view.js";
 
@@ -97,7 +98,7 @@ async function hooks(agent, signals, env, extra = {}) {
   if (!TESTED[agent].test(await version(agent, env) ?? "")) return Object.keys(extra).length ? ["--settings", JSON.stringify(extra)] : [];
   if (agent === "claude") {
     const settings = join(signals, "settings.json");
-    writeFileSync(settings, JSON.stringify({ ...extra, hooks: {
+    writeFileSync(settings, JSON.stringify({ ...extra, hooks: { ...extra.hooks,
       Notification: [{ hooks: [{ type: "command", command: hookCommand("notify"), timeout: 5 }] }],
       Stop: [{ hooks: [{ type: "command", command: hookCommand("stop"), timeout: 5 }] }] } }), { mode: 0o600 });
     return ["--settings", settings];
@@ -138,6 +139,7 @@ export async function tabs({ cwd = process.cwd(), env = process.env, stdin = pro
   const folder = basename(cwd) || cwd;
   let columns = stdout.columns || 80, rows = stdout.rows || 24, active = null, previous = null, menu = false, confirming = false;
   let closing = false, restored = false, ended = null, cache = [], headerShown = "", timer = null, signals = null, finish;
+  let signalled = false, since = Math.floor(Date.now() / 1000);      // the frame closed on a signal; when it opened
   // Once per machine (the doors store), two lines over the top of the first tab say the key, for 4 s or until a key.
   let hint = firstTime(env, "tabs"), hintTimer = null;
   const done = new Promise(resolve => { finish = resolve; });
@@ -160,7 +162,7 @@ export async function tabs({ cwd = process.cwd(), env = process.env, stdin = pro
     if (signals) try { rmSync(signals, { recursive: true, force: true }); } catch { /* left in the temporary folder */ }
   };
   const kill = signal => tabs.forEach(tab => { if (tab.proc) { try { process.kill(-tab.proc.pid, signal); } catch { try { tab.proc.kill(signal); } catch { /* gone */ } } } });
-  const onSignal = () => quit(true);
+  const onSignal = () => { signalled = true; quit(true); };
   const onCrash = error => { kill("SIGKILL"); restore(); process.stderr.write(`vecteur tabs stopped: ${error?.stack ?? error}\n`); process.exit(1); };
   const onExit = () => { kill("SIGHUP"); restore(); };
   process.on("SIGINT", onSignal); process.on("SIGTERM", onSignal); process.on("SIGHUP", onSignal);
@@ -247,15 +249,15 @@ export async function tabs({ cwd = process.cwd(), env = process.env, stdin = pro
     signals ??= mkdtempSync(join(env.XDG_RUNTIME_DIR || tmpdir(), "vecteur-tabs-"));
     const dir = join(signals, tab.id);
     mkdirSync(dir, { recursive: true, mode: 0o700 }); writeFileSync(join(dir, "signal"), "", { mode: 0o600 });
-    const [state, engineAt] = await Promise.all([agentState(tab.id, cwd, env), engineEnv(cwd, env, linkedProject(cwd, env))]);
+    const state = await agentState(tab.id, cwd, env);
     // Vecteur inside the Claude tab as inside bare `vecteur` (inside.js): the plugin folder, and the status line in the
     // session's one settings file beside its hooks.
-    const inside = tab.id === "claude" ? claudeInside(cwd, env, state.version) : { argv: [], statusLine: null };
-    const hook = await hooks(tab.id, dir, env, inside.statusLine ? { statusLine: inside.statusLine } : {});
-    if (inside.statusLine) void refreshStatus(cwd, env).catch(() => {});
+    const inside = tab.id === "claude" ? claudeInside(cwd, env, state.version) : { argv: [], settings: {} };
+    const hook = await hooks(tab.id, dir, env, inside.settings);
+    if (inside.settings.statusLine) void refreshStatus(cwd, env).catch(() => {});
     tab.signal = join(dir, "signal");
     return { argv: [...agentArgv(tab.id, {}, state.mcp ? null : executingServer()), ...inside.argv, ...hook],
-      childEnv: { ...engineAt, VE_SIGNAL_DIR: dir } };
+      childEnv: { ...env, VE_SIGNAL_DIR: dir } };
   }
 
   async function start(tab) {
@@ -403,6 +405,10 @@ export async function tabs({ cwd = process.cwd(), env = process.env, stdin = pro
     process.off("uncaughtException", onCrash); process.off("exit", onExit);
     restore();
   }
+  // The observer's notice, once on this computer, on the terminal's own screen once the frame has left it (an agent tab
+  // repaints over anything written into it), when a Claude tab's session in this folder was noted; a frame closed by a
+  // signal (a closed terminal) shows nothing.
+  if (!signalled && notedSince(env, since, cwd) && firstTime(env, "observe")) stdout.write(`${OBSERVE_NOTICE}\n`);
   // The last agent ended by itself: the frame ends with its code, and says a failure in words.
   if (ended?.code) process.stderr.write(`${ended.label} exited ${ended.code}.\n`);
   return ended?.code ?? 0;

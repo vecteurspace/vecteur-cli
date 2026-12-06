@@ -30,8 +30,21 @@ export function runView(run, now = Date.now()) {
     subject: run ? { kind: "vecteur_run", id: run.run_id } : null,
     answer: events.findLast(event => event.kind === "synthesis")?.payload.markdown ?? "",
     artifacts: runArtifacts(events), progress: progressLine, terminal: run?.terminal ?? "",
-    blocks: runBlocks(run), elapsed: elapsed(run, now), seconds: elapsedSeconds(run, now),
+    blocks: runBlocks(run), tasks: runTasks(events), elapsed: elapsed(run, now), seconds: elapsedSeconds(run, now),
   };
+}
+
+/** The agent's own task list as its latest `tasks` event left it (each event holds the whole list), else none. */
+export function runTasks(events = []) {
+  return events.reduce((last, event) => event.kind === "tasks" && (!last || event.seq >= last.seq) ? event : last, null)?.payload.items ?? [];
+}
+
+/** How far the list is, the web's words (TurnTasks.vue): `Task list: 1 of 3 done`, and while the turn runs, the task in
+ * progress, by its present-continuous wording when the agent gave one. */
+export function taskSummary(items, running = false) {
+  const done = items.filter(item => item.status === "completed").length;
+  const now = running ? items.find(item => item.status === "in_progress") : undefined;
+  return `Task list: ${done} of ${items.length} done${now ? ` · ${now.active || now.subject}` : ""}`;
 }
 
 /** Current revision per path. */
@@ -57,6 +70,9 @@ export function artifactRows(artifacts) {
  * assistant text that is not the answer), one per sub-agent or backgrounded command (its latest state), one for the
  * terminal, and one for any event kind this build does not know.
  * A block is committed once nothing before it is still running. */
+/** The line under a message the engineer added, as the web says it (frontend/src/run/steering.ts). */
+export const messageLine = (block, closed) => block.joined ? "Added while it worked" : closed ? "The run ended before using it" : "Waiting for the agent to reach it";
+
 export function runBlocks(run) {
   if (!run) return [];
   const events = [...(run.events ?? [])].sort((a, b) => a.seq - b.seq);
@@ -73,6 +89,11 @@ export function runBlocks(run) {
       if (block && !block.result) block.result = payload;
     } else if (event.kind === "assistant_delta") {
       if (typeof payload?.text === "string" && payload.text.trim()) blocks.push({ kind: "note", key: `${run.run_id}:note:${event.seq}`, seq: event.seq, text: payload.text });
+    } else if (event.kind === "message") {
+      // The engineer's own words added mid-turn: one block, its line moved when the agent reached it (never guessed).
+      const known = blocks.find(block => block.kind === "message" && block.id === payload.id);
+      if (payload.state === "joined") { if (known) known.joined = true; }
+      else if (!known) blocks.push({ kind: "message", key: `${run.run_id}:message:${payload.id}`, seq: event.seq, id: payload.id, text: payload.text, joined: false });
     } else if (event.kind === "background") {
       const known = byItem.get(payload.id);              // each event holds the item whole: the latest wins, in place
       if (known) known.item = payload;
@@ -87,8 +108,11 @@ export function runBlocks(run) {
   }
   let waiting = false, number = 0;
   for (const block of blocks) {
-    waiting ||= (block.kind === "tool" && !block.result || block.kind === "background" && block.item.state === "running") && !closed;
+    // A message waits for the agent to reach it: printed once, so only when its line is final.
+    waiting ||= (block.kind === "tool" && !block.result || block.kind === "background" && block.item.state === "running"
+      || block.kind === "message" && !block.joined) && !closed;
     block.committed = !waiting;
+    if (block.kind === "message") block.closed = closed;
     block.number = ++number;
   }
   return blocks;
@@ -111,6 +135,7 @@ export function blockContent(block, { full = false } = {}) {
     return { tool: item.type === "shell" ? "Command" : `Agent ${item.name}`, title: item.title, status, rows };
   }
   if (block.kind === "note") return { title: "Note", rows: [block.text], status: "ok" };
+  if (block.kind === "message") return { title: "Your message", rows: [block.text, messageLine(block, block.closed)], status: block.joined ? "ok" : block.closed ? "unused" : "waiting" };
   if (block.kind === "unknown") return { title: `Unknown event kind: ${block.eventKind}`, rows: ["This CLI cannot read it; next: vecteur update"], status: "unknown" };
   const { call, result } = block;
   const status = result ? (result.ok ? "ok" : "failed") : block.committed ? "no result recorded" : "running";

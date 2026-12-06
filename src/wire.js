@@ -22,6 +22,9 @@ const PAYLOADS = {
   study: p => CAS_REF.test(p.cas_ref),
   review: p => CAS_REF.test(p.cas_ref) && text(p.verdict),
   terminal: p => (p.defect === undefined || TERMINAL_DEFECTS.includes(p.defect)) && (p.usage === null || object(p.usage)),
+  // A message the engineer added to the running turn (v8.1 row 1i slice 3): `sent` with its words, then `joined` once
+  // the agent reached it.
+  message: p => Number.isSafeInteger(p.id) && p.id >= 1 && (p.state === "sent" ? typeof p.text === "string" : p.state === "joined"),
   // The host agent's whole task list (amendment 5 §3.1); a withdrawn run holds no items.
   tasks: p => Array.isArray(p.items) && p.items.every(i => object(i) && text(i.id) && typeof i.subject === "string"
     && ["pending", "in_progress", "completed"].includes(i.status)),

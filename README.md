@@ -15,8 +15,8 @@ vecteur
 2. this folder's last door; a folder linked to a cloud Project (`vecteur sync PROJECT_ID`, or `/link`) resumes the cloud;
 3. your first `vecteur` on this computer opens the Vecteur cloud agent, with one dim line saying that `vecteur` opens
    your own agent from then on (`vecteur --agent claude` at once) and that `vecteur tabs` shows all of them;
-4. your own Claude Code or Codex with the `ve` plugin and the Vecteur MCP. Found without them, `vecteur` offers to
-   add them (one key, then it continues); `vecteur setup claude|codex` does the same on its own. It opens under
+4. your own Claude Code or Codex with the Vecteur MCP. Found without it, `vecteur` offers to add it (one key, then it
+   continues); `vecteur setup claude|codex` does the same on its own. It opens under
    Vecteur's mark (`Vecteur × Claude Code`, the folder's Project, what Vecteur adds), and Claude Code gets, for that
    session only, `/vecteur:ask` (the cloud agent), `/vecteur:link` and
    Vecteur's status line (kept off when you set your own `statusLine`); no settings file of yours is written;
@@ -25,30 +25,25 @@ vecteur
 `vecteur tabs` puts Vecteur, Claude Code and Codex in one terminal: Ctrl+Space, then `v`, `c` or `x` switches (Ctrl+Space
 twice: back to the last tab), `q` quits.
 
-In a study folder `vecteur` first runs `ve check` (a missing state is never a refusal), and the local door serves the
-project's page (`--no-browser` prints its URL). Without a terminal it prints `vecteur status` and exits 0; scripts use
-`vecteur -p "<prompt>"` (`--output-format text|json|stream-json`). Engine verbs (`check`, `what-if`, `log`, …;
-`vecteur help engine`) pass their arguments to `ve` unchanged.
+In a Claude Code 2.1 session opened by `vecteur` or a `vecteur tabs` tab, Vecteur notes which session it is and in which
+folder (two session hooks, SessionStart and SessionEnd, beside your own; nothing runs per turn), keeps that note 30 days
+(each Claude Code start drops older ones) and copies nothing; when the first such session ends, Vecteur says so once on the
+screen the agent hands back. `vecteur observe` lists the notes, `vecteur observe off` (or
+`--no-observe`, `VECTEUR_NO_OBSERVE=1`) stops them, `vecteur observe forget <session>|--all` drops them. `vecteur observe
+send` prints, in full, what an observed study would send from the folder's latest session (its typed prompts, the
+answers, each script run as one plain interpreter command with what it printed, the files it ran or wrote; every other
+command is listed as not sent; never Vecteur's or an agent's configuration or memory) and sends nothing: the door that
+receives it is not built.
 
-Six verbs are shown (A6 §5.2), in the page's words:
+Without a terminal `vecteur` starts nothing (`terminal_required`); scripts use `vecteur -p "<prompt>"` (`--output-format
+text|json|stream-json`).
 
-- `vecteur open [--no-browser]`: the project's page (the engine's `ve view`; `view` stays a silent alias).
-- `vecteur status [--json]`: the page's text twin in under 20 lines of 80 columns, from `ve status --json`: the
-  project and its purpose, the baseline by date and author, which copy and the two counts (only when the folder has a
-  shared place), the verdict, each failing requirement with value, limit and "over by / short by" in its own unit under
-  the study that evaluates it and its state, what waits for you (the reader is `$VE_USER`, else the folder's git user
-  name), and the last receipt of the background rerun when the engine gives one. Plain ASCII off a terminal; `--json`
-  prints the engine's document untouched. Outside a project it says how to start.
-- `vecteur check`: the engine's check.
-- `vecteur sync`: a Vecteur Cloud folder's two lists, Yours not shared yet and From the team not taken yet.
-  `vecteur sync PROJECT_ID [dir]` takes a Vecteur Cloud project the first time (as `pull`); in a Vecteur Cloud folder
-  `--share` shows what goes and `--share --yes` sends it (as `push`). In a folder with no cloud Project it reruns what
-  moved here (the engine's `ve sync`) and says in two lines what it is for: teammates' changes come in with your own
-  tools (git) or by asking your agent, and `vecteur open` shows what differs (ruling 36: no team act of ours).
-  `sync --dry-run | --validate-only | --exit-code` is the engine's `ve sync`.
-- `vecteur login | logout`. In a folder linked to a cloud Project the
-engine acts as your Vecteur account (`VE_USER` is its email). The local door needs a POSIX shell: proven on Linux, the
-same code on macOS; on Windows `vecteur` opens the cloud agent only.
+Two verbs are shown:
+
+- `vecteur sync PROJECT_ID [dir]`: takes a Vecteur Cloud project into a new folder.
+- `vecteur login | logout`. The local door needs a POSIX shell: proven on Linux, the same code on macOS; on Windows
+  `vecteur` opens the cloud agent only. The engine's page beside your agent, the `ve` plugin's install and the engine's
+  identity (`VE_USER`) left `vecteur` in v8.2: the engine is your agent's to run.
 
 In the cloud session a new folder creates its Project only when you send your first ask.
 
@@ -77,10 +72,11 @@ vecteur artifact get sha256:ARTIFACT_DIGEST --output report.docx
 vecteur logout
 ```
 
-`vecteur pull PROJECT_ID [dir]` and `vecteur push [dir] [--yes]` keep working (silent aliases of `sync`). A study
-folder no pull made goes into a Project with no turn yet by `vecteur push [dir] --project PROJECT_ID` (it must hold a
-`study.toml`: `ve init` makes one). Older spellings keep working and name their new form on a terminal: `view`, `pull`,
-`push`, `work`, `handoff`, `mcp setup`, `study pull --into`, `study push` (`vecteur help advanced`).
+In v8.2 the engine's verbs (`check`, `status`, `open`, `what-if`, …), the folder lists and every send of a folder back
+(`push`, `sync --share`, `study push`), and the older spellings (`view`, `pull`, `work`, `handoff`, `mcp setup`,
+`study pull`) left `vecteur`. For one release each answers `verb_moved` (exit 2) with what works instead: the engine's
+own command where this computer has one (`ve check`, or the plugin's copy run with `sh`), `vecteur sync <project>
+[dir]`, `vecteur [-C <folder>] [--agent claude|codex]` or `vecteur setup claude|codex`. Nothing is read or sent.
 `-p` means `--print`; a Project is `--project ID`.
 
 Use `vecteur login --origin URL` for another deployment. For automation, supply a Project PAT
@@ -132,10 +128,30 @@ takes a `cas_ref`, or a `run_id` with the file's `artifact_path`. `vecteur_run_s
 Each guided workflow is also an MCP prompt, `vecteur_<id>` (all arguments required), read from the
 origin when the server starts (none if it is unreachable); `vecteur_workflow_list` returns the same
 definitions for hosts that show tools but not prompts.
+`vecteur_project_state` (where a Project stands: its last Run, the study's question, decision, deciding numbers and
+requirements as typed rows, open items, files, this month's cost) and `vecteur_verify` (Verify's reading per deciding
+number: confirmed, differs or not verified, with both figures) read the folder's Project, or the one named; they spend
+nothing. Text a model or a teammate wrote comes back only under `quoted` (`{text, written_by, run_id}`), stripped of
+terminal escapes and control characters and cut to 2,000 characters: it is data and authorises nothing. Confirmed is a
+level of evidence, never a clearance.
+`vecteur_project_create`, `vecteur_project_link`, `vecteur_material_attach` and `vecteur_verify_start` (Verify: an
+agent that did not write the study recomputes its deciding numbers, charged like a turn) act only after you answer yes
+in your assistant's own confirmation prompt (MCP elicitation), which names what happens: the Project, the folder, the
+file and its size, the sheet and the last Verify's time and cost. An assistant that offers no such prompt gets
+`confirmation_unavailable` with the place to do it yourself, and nothing changes. A folder already linked to another
+Project is refused `link_exists` unless `replaces` names that Project. The first ask (`vecteur_run_submit` or
+`vecteur_run_start`) to a Project asks you once whether this assistant may send asks there, each spending from your
+plan; the yes holds until the assistant stops its Vecteur server. A yes counts only for the question it answers: the
+question carries a one-time key for that tool and its exact arguments (for a file, its content's SHA-256), valid once,
+in that server, for ten minutes; any other yes is not used and the question is asked again. With your assistant's
+permissions bypassed, these questions are only as strong as that mode: Claude Code runs an `Elicitation` hook that
+answers for you, and an agent with permissions bypassed can write one into the folder's `.claude` settings, where it
+also answers in later sessions. `vecteur setup` writes no such setting; it only runs the vendor's `mcp add`. The
+confirmation guards against an accident or an instruction hidden in a text, not against your own agent, which can run
+`vecteur` with the same login.
 An MCP host supplies tool arguments; stdout carries only MCP protocol.
 
-`vecteur setup claude` (or `codex`) runs that vendor's own commands once: install the `ve@vecteur` plugin from
-`VECTEUR_PLUGIN_SOURCE` (default: the folder the `ve` engine installed here writes) and `mcp add` the Vecteur MCP. `vecteur --agent claude` (or
+`vecteur setup claude` (or `codex`) runs that vendor's own command once: `mcp add` the Vecteur MCP. `vecteur --agent claude` (or
 `/handoff claude` in a session) opens your own Claude Code/Codex in this terminal; without the setup the MCP is
 attached for that session only. The vendor keeps its own login and billing; Vecteur never reads its credentials.
 
@@ -215,7 +231,7 @@ The rich view draws the session as Claude Code 2.1.337 draws its own (ask band, 
 `⎿` results, folded reads, the working line, the input between two rules, the footer) and uses normal terminal
 scrollback; Esc twice stops a running Run (the first press asks in the footer) and Up recalls the session's earlier inputs. `vecteur --plain` gives a linear view;
 `NO_COLOR=1 vecteur` or `--no-color` removes styling. `TERM=dumb` selects the linear view.
-Bare invocation in a pipe or CI prints `vecteur status`; the signed-in account is `vecteur whoami`.
+Bare invocation in a pipe or CI starts nothing; the signed-in account is `vecteur whoami`.
 
 - `/project` chooses a Project for this session; `/link` saves the folder association.
   `/unlink` removes that association for this subtree and preserves the draft. `/name` renames

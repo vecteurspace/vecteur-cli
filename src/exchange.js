@@ -1,8 +1,11 @@
-import { constants } from "node:fs";
+import { createHash } from "node:crypto";
+import { constants, realpathSync } from "node:fs";
 import { open, realpath } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 
 import { CliError } from "./errors.js";
+import { observedDir } from "./observe.js";
 import { downloadArtifact } from "./download.js";
 import { runArtifacts } from "./blocks.js";
 
@@ -58,6 +61,17 @@ async function contained(cwd, name, { leaf }) {
   return leaf ? join(parent, basename(target)) : parent;
 }
 
+/** Whether a real path is Vecteur's own (the login, the observed-session notes) or an agent's configuration or memory
+ * (Claude Code's and Codex's folders, with their logins, settings, transcripts and memory notes, and `~/.claude.json` and
+ * its backups). Such a file is never attached nor put in an observed study, whatever the working folder is, the home
+ * folder included. */
+export function agentConfiguration(real, env = process.env) {
+  const home = env.HOME || homedir(), realOf = place => { try { return realpathSync(place); } catch { return resolve(place); } };
+  const folders = [dirname(observedDir(env)), env.CLAUDE_CONFIG_DIR, join(home, ".claude"), env.CODEX_HOME, join(home, ".codex")];
+  return folders.filter(Boolean).map(realOf).some(place => real === place || real.startsWith(place + sep))
+    || (dirname(real) === realOf(home) && basename(real).startsWith(".claude.json"));
+}
+
 /** Digest-verified artifact download (the `vecteur run export` verifier) into the working folder. */
 export async function artifactToFolder(client, { projectId, casRef, runId, artifactPath, output, cwd, signal }) {
   if (!casRef) {
@@ -83,9 +97,10 @@ export async function selectSource(client, projectId, source, signal) {
 /**
  * Upload one local file as Project material through the same inputs door as `/attach`. The
  * destination is disclosed and must be confirmed verbatim; a foreign, read-only or moved-on
- * Project refuses before any byte leaves.
+ * Project refuses before any byte leaves. `confirm({filename, bytes, sha256, project, origin})`, when given,
+ * runs after the file is read and before any byte leaves; it throws to refuse.
  */
-export async function materialAttach(client, { projectId, path, confirmOrigin, expectedStateHash, cwd, signal }) {
+export async function materialAttach(client, { projectId, path, confirmOrigin, expectedStateHash, cwd, signal, confirm, env = process.env }) {
   const origin = client.config.origin;
   if (confirmOrigin !== origin) throw new CliError("destination_unconfirmed", `Upload goes to ${origin}; confirm that origin`);
   const project = await client.projectGet(projectId, signal);
@@ -95,6 +110,7 @@ export async function materialAttach(client, { projectId, path, confirmOrigin, e
     throw new CliError("project_stale", "Project head moved; read the latest run and retry");
   }
   const filename = await contained(cwd, path, { leaf: false });
+  if (agentConfiguration(filename, env)) throw new CliError("path_refused", "Vecteur's own folder and Claude Code's or Codex's configuration are never attached");
   const sourceName = attachmentName(resolve(cwd, path));
   const handle = await open(filename, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   let bytes;
@@ -109,6 +125,8 @@ export async function materialAttach(client, { projectId, path, confirmOrigin, e
       throw new CliError("attachment_changed", "File changed while reading; select it again");
     }
   } finally { await handle.close(); }
+  // The content's sha256, not its size: a yes for these bytes is no yes for other bytes of the same length.
+  if (confirm) await confirm({ filename: sourceName || "attachment", bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"), project, origin });
   const media = MEDIA[extname(filename).toLowerCase()] ?? "application/octet-stream";
   const source = await client.inputAdd(projectId, bytes, media, { sourceName, signal });
   const selection = await selectSource(client, projectId, source, signal);

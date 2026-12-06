@@ -1,4 +1,4 @@
-import { runBlocks, runArtifacts, artifactRows, blockText } from "./blocks.js";
+import { runBlocks, runArtifacts, runTasks, taskSummary, artifactRows, blockText } from "./blocks.js";
 import { MODEL_CHOICES, PLAN_WORDS, STOP_ACTION_HREFS, TERMINAL_STATES } from "./contract.js";
 import { STOP_WORDS } from "./stop-words.js";
 import { CliError } from "./errors.js";
@@ -147,7 +147,7 @@ export function runSections(value, { projectId, stopOffer, origin } = {}) {
     if (event.kind === "review") tail.push(`Verify record: vecteur artifact get ${shellQuote(event.payload.cas_ref)}${project}`);
     if (event.kind === "study") tail.push(`Study record: vecteur artifact get ${shellQuote(event.payload.cas_ref)}${project}`);
   }
-  return { blocks: runBlocks(value), state: terminal?.state ?? "", answer: terminal?.answer, duration_seconds: value.duration_seconds,
+  return { blocks: runBlocks(value), tasks: runTasks(value.events), state: terminal?.state ?? "", answer: terminal?.answer, duration_seconds: value.duration_seconds,
     artifacts: artifactRows(runArtifacts(value.events)).map(row => ({ ...row,
       command: `vecteur artifact get ${shellQuote(row.artifact.cas_ref)} --output ${shellQuote(safeArtifactName(row.artifact))}${project}` })),
     tail, stop: terminal?.state === "budget" ? stopLines(value, terminal, stopOffer, origin) : [] };
@@ -163,6 +163,7 @@ export function humanRunSections(run, { cost, shownKeys = new Set() } = {}) {
   const lines = [];
   const trace = run.blocks.filter(block => !["terminal", "note"].includes(block.kind) && !shownKeys.has(block.key));
   if (trace.length) lines.push("Working:", ...trace.map(block => `  ${blockText(block)}`), "");
+  if (run.tasks?.length) lines.push(plainLine(taskSummary(run.tasks)), "");
   if (run.answer) lines.push(run.answer, "");
   else if (run.state) lines.push("No answer was published for this Run.", "");
   if (run.artifacts.length) {

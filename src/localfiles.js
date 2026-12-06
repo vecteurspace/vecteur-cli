@@ -348,7 +348,8 @@ export function selectionMetadata(root, rel, env = process.env, { ifPresent = fa
     if (info.nlink !== 1) fail('hardlink_refused');
     if (info.size < 1 || info.size > MAX_SELECT_BYTES) fail('attachment_invalid', 'Select a non-empty file no larger than 8 MiB');
     pathCheck(chain);
-    return { rel: p.join('/'), size: info.size, ...inode(info) };
+    // ctime, which no user tool sets back, marks any write after selection: a same-size edit is a changed file too.
+    return { rel: p.join('/'), size: info.size, ctimeNs: String(info.ctimeNs), ...inode(info) };
   } finally { closeChain(chain); }
 }
 function textDecode(bytes) {
@@ -393,7 +394,7 @@ export function readConfined(grant, rel, env = process.env, { selected, hook = (
     if (!info.isFile()) fail('not_regular_file');
     if (info.nlink !== 1) fail('hardlink_refused');
     pathCheck(chain);
-    if (!same(info, before) || info.size !== before.size || info.mtimeNs !== before.mtimeNs || info.ctimeNs !== before.ctimeNs || selected && (!same(info, selected) || info.size !== selected.size)) fail('attachment_changed');
+    if (!same(info, before) || info.size !== before.size || info.mtimeNs !== before.mtimeNs || info.ctimeNs !== before.ctimeNs || selected && (!same(info, selected) || info.size !== selected.size || selected.ctimeNs !== undefined && String(info.ctimeNs) !== selected.ctimeNs)) fail('attachment_changed');
     if (info.size < (allowEmpty ? 0 : 1) || info.size > MAX_SELECT_BYTES) fail('attachment_invalid');
     const bytes = readBounded(fd,info.size), after = fstat(fd);
     if (bytes.length !== info.size || after.size !== info.size || after.mtimeNs !== info.mtimeNs || after.ctimeNs !== info.ctimeNs) fail('attachment_changed');

@@ -30,10 +30,11 @@ const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const MAX_FRAME_BYTES = 1024 * 1024;
 const MAX_EVENTS = 10_000;
 /** Refusals that are final for a submission (nothing was admitted, nothing will be) and carry the owner's sentence. */
-const pullAgain = project => `Pull the current study with vecteur study pull ${project} --into ./study-latest, then carry your change into that fresh directory.`;
-
-export const OWNER_WORDED = Object.freeze(["not_supported", "project_read_only", "push_unavailable"]);
+export const OWNER_WORDED = Object.freeze(["not_supported", "project_read_only"]);
 const CAS_REF_SHAPE = /^sha256:([0-9a-f]{64})$/;
+/** The choices card's record schemas this CLI reads (runner/choices.schema.json): v2 adds `set_aside.markup` (T4) and
+ * the item kind "other". */
+const CHOICES_SCHEMAS = Object.freeze(["vecteur.choices.v1", "vecteur.choices.v2"]);
 
 export const isRequestKey = value => typeof value === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(value);
 
@@ -435,11 +436,7 @@ export class VecteurClient {
               const reset = new Date(limit.reset_at * 1000).toISOString().replace(".000Z", "Z");
               ownerMessage = `Customer cost limit reached; binding=${binding}; reset=${reset} UTC; next=${limit.recovery.join(",")}`;
             }
-            // A declared push (cloud C3, review finding 8): each refusal its own words, never "busy".
-            if (candidate === "push_stale") {
-              ownerMessage = "the Project's folder is no longer the one this folder was pulled from; nothing was admitted; "
-                + pullAgain("<project>");
-            }
+            // A Project an earlier push left held (runner settle_hold, until an operator read shows none on production).
             if (candidate === "push_hold_unsettled") {
               ownerMessage = "an earlier push of this Project could not be undone, so no turn runs and nothing is pulled "
                 + "until an operator settles it (OPERATIONS O-3.6); nothing was admitted; next: contact your Organization owner or Vecteur support";
@@ -453,8 +450,7 @@ export class VecteurClient {
             if (candidate === "pat_ancestry_inactive") {
               ownerMessage = "seat or Organization is inactive; next: contact your Organization owner or Vecteur support";
             }
-            // The owner's own sentence for a door this product no longer has, for a read-only (v5) Project and for a push
-            // to a Project whose turns carry no engine to check it with.
+            // The owner's own sentence for a door this product no longer has and for a read-only (v5) Project.
             if (OWNER_WORDED.includes(candidate) && typeof error.message === "string" && error.message.length > 0
                 && error.message.length <= 512 && !/[\r\n\0]/.test(error.message)) {
               ownerMessage = error.message;
@@ -585,17 +581,18 @@ export class VecteurClient {
   }
 
   /** The choices card of one completed Run (Journal D-344, `GET|POST /api/projects/{p}/runs/{r}/choices`, runner schema
-   * vecteur.choices.v1): `status` is `running` until the card ends; POST asks for it. An origin without the route answers
-   * `route_not_found`, one with it off `choices_off`: the caller says so, this method only reads. */
+   * vecteur.choices.v2, whose item `kind` may be "other", or v1 from a runner before the record rule): `status` is
+   * `running` until the card ends; POST asks for it. An origin without the route answers `route_not_found`, one with it off `choices_off`: the caller says
+   * so, this method only reads. */
   async choices(projectId, runId, { start = false, signal } = {}) {
     const value = await this.#json(start ? "POST" : "GET",
       `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/choices`, { signal });
     if (start) return value;                                   // the acknowledgement; the card is read with GET
     const text = v => typeof v === "string" && v.length <= 1000;
     const card = value?.record;
-    if (!value || typeof value.status !== "string" || (card != null && !(card.schema === "vecteur.choices.v1" && Array.isArray(card.choices)
+    if (!value || typeof value.status !== "string" || (card != null && !(CHOICES_SCHEMAS.includes(card.schema) && Array.isArray(card.choices)
         && card.choices.length <= 5 && card.choices.every(row => ["choice", "chosen", "alternative", "effect"].every(key => text(row?.[key]))
-          && ["reading", "convention", "input", "method", "design"].includes(row.kind))))) {
+          && ["reading", "convention", "input", "method", "design", "other"].includes(row.kind))))) {
       throw new CliError("choices_invalid", "Server returned a malformed choices card");
     }
     return value;
@@ -613,6 +610,20 @@ export class VecteurClient {
       body, idempotencyKey, signal,
     });
     if (!validateRunAck(value)) throw new CliError("run_ack_invalid", "Server returned malformed run acknowledgement");
+    return value;
+  }
+
+  /** The engineer's answer to the question a running turn asked (v8.1 row 1i): 202 once it reached the turn. */
+  async runAnswer(runId, callId, body, signal = undefined) {
+    const value = await this.#json("POST", `/api/runs/${encodeURIComponent(runId)}/clarifications/${encodeURIComponent(callId)}/answer`, { body, signal });
+    if (value?.run_id !== runId || value?.call_id !== callId || value?.status !== "sent") throw new CliError("answer_ack_invalid", "Malformed answer acknowledgement");
+    return value;
+  }
+
+  /** A message added to the engineer's own running turn (v8.1 row 1i slice 3): 202 once written to the turn. */
+  async runMessage(runId, text, signal = undefined) {
+    const value = await this.#json("POST", `/api/runs/${encodeURIComponent(runId)}/messages`, { body: { text }, signal });
+    if (value?.run_id !== runId || value?.status !== "sent") throw new CliError("message_ack_invalid", "Malformed message acknowledgement");
     return value;
   }
 
@@ -806,7 +817,7 @@ export class VecteurClient {
   }
 
   /** One bounded admission. Callers own the key; neither timeout nor conflict generates another. */
-  async runStart(projectId, ask, { requestKey, parentStateHash, attachments, selections, act, depth, modelChoice, signal } = {}) {
+  async runStart(projectId, ask, { requestKey, parentStateHash, attachments, selections, depth, modelChoice, review, signal } = {}) {
     let parent = parentStateHash;
     try {
       if (!isRequestKey(requestKey)) throw new CliError("request_key_invalid", "request_key must be 8–64 letters, digits, _ or -");
@@ -823,8 +834,9 @@ export class VecteurClient {
         }
         material = { ...material, attachments };
       }
-      const body = { ask, ...material, parent_state_hash: parent, ui_context: null,
-        ...(act === undefined ? {} : { act }), ...(depth === undefined ? {} : { depth }),
+      // A review (Verify) is the web's and /verify's body: its ask, the head as parent, nothing else (runs.py admit_act).
+      const body = review ? { ask, review: true, parent_state_hash: parent } : { ask, ...material, parent_state_hash: parent, ui_context: null,
+        ...(depth === undefined ? {} : { depth }),
         ...(modelChoice === undefined ? {} : { model_choice: modelChoice }) };
       return await withAdmissionLock(() => this.#startAdmission(projectId, body, requestKey, signal), this.localEnv ?? process.env);
     } catch (error) { throw this.#startFailure(error, requestKey, parent); }
@@ -851,9 +863,6 @@ export class VecteurClient {
       return { ...ack, parent_state_hash: body.parent_state_hash };
     } catch (error) {
       if (error.admission === "refused" || ["state_fork", "state_busy", ...OWNER_WORDED].includes(error.code)) admissionResolved(id, env);
-      if (error instanceof CliError && error.code === "state_fork" && body.act?.kind === "push") {
-        throw new CliError(error.code, `Project ${projectId} has moved since this study was pulled. ${pullAgain(projectId)}`);
-      }
       if (error instanceof CliError && ["state_fork", "state_busy"].includes(error.code)) {
         throw await this.#admissionRefused(error.code, projectId, body.parent_state_hash, signal);
       }

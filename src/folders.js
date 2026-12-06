@@ -139,13 +139,18 @@ export class FolderRegistry {
 
   broadRoot() { return broadRoot(this.folder.path, this.home); }
 
+  /** The Project this folder's own row is linked to (not an ancestor's), or null. */
+  ownLink() { const row = this.#read().folders[this.key]; return row?.unlinked ? null : row?.projectId ?? null; }
+
   bind(projectId, options = {}) {
     return localMutation('bind', { origin: this.origin, accountId: this.accountId, cwd: this.folder.path, args: [projectId, options] }, this.env, () => {
       return this.bindLocked(projectId, options);
     });
   }
 
-  bindLocked(projectId, { confirmHome = false, confirmBroad = confirmHome } = {}) {
+  /** `expected` (when given): the Project this folder's own row must be linked to now (null: none), checked under the
+   * store lock, so two sessions relinking one folder cannot both win: the later one is refused `link_exists`. */
+  bindLocked(projectId, { confirmHome = false, confirmBroad = confirmHome, expected } = {}) {
     this.requireAccount();
     if (typeof projectId !== "string" || !projectId) throw new CliError("project_invalid", "Choose a Project first");
     const broad = this.broadRoot();
@@ -156,6 +161,9 @@ export class FolderRegistry {
     return this.#update(row => {
       if (row.pendingCreate || row.pendingRun) {
         throw new CliError("operation_unresolved", "Resolve the pending submission before relinking");
+      }
+      if (expected !== undefined && (row.projectId ?? null) !== expected) {
+        throw new CliError("link_exists", `This folder is linked to Project ${row.projectId ?? "none"}; nothing was changed.`);
       }
       // Validate first, then durably end authority before publishing the binding.
       endGrants({ origin: this.origin, accountId: this.accountId, root: this.folder.path }, this.env);

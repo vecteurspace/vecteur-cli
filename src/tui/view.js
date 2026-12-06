@@ -1,7 +1,7 @@
 import stringWidth from "string-width";
 import wrapAnsi from "wrap-ansi";
 import { parseMarkdown } from "../markdown.js";
-import { blockContent } from "../blocks.js";
+import { blockContent, taskSummary } from "../blocks.js";
 import { terminalText } from "../format.js";
 
 /*
@@ -323,6 +323,8 @@ export function richItem(item, columns = 80, color = true, options = {}) {
   if (item.kind === "group") return groupLines(item, width, theme, options);
   if (item.kind === "tool") return toolLines(item, width, theme, options);
   if (item.kind === "note") return answerLines(item.text, width, theme);
+  // A message the engineer added mid-turn: their own words as an ask is drawn, its line under them.
+  if (item.kind === "message") return [...userRows(item.text, width, theme), paint(`  ${blockContent(item).rows[1]}`, "secondary", theme)];
   const c = blockContent(item);
   const ok = ["ok", "completed", "still running"].includes(c.status), running = ["running", "still running"].includes(c.status);
   const bullet = paint("●", running ? "secondary" : ok ? "success" : "error", theme);
@@ -408,6 +410,18 @@ const footerRow = (left, right, columns, theme, leftRole = "secondary", rightRol
   const l = trimEnd(left, room), r = right ? trimEnd(right, Math.max(0, room - measure(l) - 2)) : "";
   return `  ${paint(l, leftRole, theme)}${r ? " ".repeat(Math.max(2, room - measure(l) - measure(r))) + paint(r, rightRole, theme) : ""}`;
 };
+
+/** The agent's own task list under the working line, open while the turn runs (the web's TurnTasks): how far it is,
+ * then one row per task, at most TASK_ROWS. Once the turn is settled the answer keeps the first row only. */
+const TASK_BOX = { completed: "☒", in_progress: "◼", pending: "☐" }, TASK_ROWS = 8;
+function taskRows(items, width, theme) {
+  const rows = items.slice(0, TASK_ROWS).map(item => {
+    const text = trimEnd(`${TASK_BOX[item.status]} ${terminalText(item.status === "in_progress" && item.active ? item.active : item.subject)}`, width - UNDER.length);
+    return item.status === "completed" ? paint(text, "dim", theme) : item.status === "in_progress" ? bold(text, "primary", theme) : text;
+  });
+  if (items.length > TASK_ROWS) rows.push(paint(`… +${items.length - TASK_ROWS} more`, "dim", theme));
+  return elbowRows([paint(trimEnd(taskSummary(items), width - UNDER.length), "secondary", theme), ...rows], theme);
+}
 
 /** The working line: glyph, the turn's verb with its moving highlight, then `(elapsed)`. */
 function workingLine(view, theme, tick) {
@@ -530,6 +544,7 @@ export function richLayout(view, composer, cursor, options = {}) {
   const items = displayItems(view.run?.blocks ?? []).filter(item => !item.committed);
   if (active) for (const item of items) add(richItem(item, W, theme, { tick }));
   if (active) add([workingLine(view, theme, tick)]);
+  if (active && view.run.tasks?.length) add(taskRows(view.run.tasks, W, theme), false);
   if (prompt) add(prompt.title.split("\n").flatMap(line => wrap(terminalText(line), W - 2)).slice(0, 3).map(line => paint(line, "strong", theme)));
   else if (view.login) add([paint(`Approve code ${view.login.user_code} in your browser`, "strong", theme),
     ...wrap(terminalText(view.login.verification_uri_complete), W - 2).slice(0, 2).map(line => paint(line, "code", theme))]);
@@ -589,6 +604,7 @@ export function richMessage(message, columns, color, { shownKeys = new Set(), at
   // The turn: items not already printed live, the answer, the delivered files, the Run's record and state.
   const out = [];
   for (const item of displayItems(run.blocks)) if (!shownKeys.has(item.key)) out.push("", ...richItem(item, W, theme));
+  if (run.tasks?.length) out.push("", `  ${paint(trimEnd(terminalText(taskSummary(run.tasks)), W - 4), "secondary", theme)}`);
   out.push("", ...(run.answer ? answerLines(run.answer, W, theme)
     : [`${paint("●", "error", theme)} ${run.state ? "No answer was published for this Run." : "No answer yet."}`]));
   if (run.artifacts.length) {

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { VecteurClient, configuration } from "./client.js";
 import { linkedProject } from "./door.js";
 import { shellQuote } from "./format.js";
+import { observeOff, prune } from "./observe.js";
 import { projectName, readStatus, writeStatus } from "./statusline.js";
 import { DEFAULT_THEME, besideMark, style } from "./tui/view.js";
 import { VENDORS } from "./vendors.js";
@@ -21,8 +22,19 @@ import { VENDORS } from "./vendors.js";
  */
 export const PLUGIN_DIR = fileURLToPath(new URL("../plugin", import.meta.url));
 const STATUS_ENTRY = fileURLToPath(new URL("./statusline.js", import.meta.url));
+const OBSERVE_ENTRY = fileURLToPath(new URL("./observe.js", import.meta.url));
 /** Claude Code versions with --plugin-dir, --settings and statusLine.refreshInterval (2.1.337 is the one probed). */
 const CAPABLE = /^2\.(?:[1-9]|\d{2,})\.\d+/;
+/** Claude Code versions whose session hooks were seen to merge with the user's own: 2.1.337, in print mode (the observer's
+ * design, OBSERVER-TERMINAL/hook-merge-evidence/) and in three interactive sessions, `-c` and a `vecteur tabs` tab among
+ * them (runtime/v8/V81/B-OBS/recording/). */
+const OBSERVED = /^2\.1\.\d+/;
+
+/** Said once on this computer, after the first observed session, on the terminal the agent hands back (door.js, tabs.js):
+ * a full-screen agent hides whatever is printed before it starts, so doors.json `seen.observe` is set only when this is
+ * printed where it stays. Nothing is sent in this version, so it promises no send. */
+export const OBSERVE_NOTICE = "Vecteur noted which session this was and in which folder. It keeps such notes 30 days and copies nothing. "
+  + "vecteur observe lists them; vecteur observe off stops this.";
 
 /** What Vecteur adds to the session, in one line (the banner's last row). /vecteur:choices is not advertised: the choices
  * card is off in v8.0 and the account carries no signal that a server makes it (ACC80 T2); the command answers so. */
@@ -77,13 +89,24 @@ export function statusSetting(cwd, env = process.env) {
   return { type: "command", command: `${shellQuote(process.execPath)} ${shellQuote(realpathSync(STATUS_ENTRY))}`, padding: 0, refreshInterval: 30 };
 }
 
-/** What Vecteur adds to a Claude Code session: the plugin folder, and the status line unless the user has one. Older or
- * unknown versions get nothing (an unknown flag would stop the agent from starting). `settings` merges into a session's
- * own settings file when the caller already passes one (vecteur tabs). */
+/** The observer's two session hooks (observe.js), or null when observation is off or the version untested. Claude Code
+ * merges them with the user's own hooks; nothing runs per turn or per tool call. */
+export function observeHooks(env, version) {
+  if (!OBSERVED.test(version ?? "") || observeOff(env)) return null;
+  const hook = [{ hooks: [{ type: "command", command: `${shellQuote(process.execPath)} ${shellQuote(realpathSync(OBSERVE_ENTRY))}`, timeout: 5 }] }];
+  return { SessionStart: hook, SessionEnd: hook };
+}
+
+/** What Vecteur adds to a Claude Code session: the plugin folder, the status line unless the user has one, and the
+ * observer's hooks. Older or unknown versions get nothing (an unknown flag would stop the agent from starting). The
+ * `settings` go in the session's one --settings (bare vecteur passes them as JSON, vecteur tabs in its own file). */
 export function claudeInside(cwd, env, version) {
-  if (!CAPABLE.test(version ?? "")) return { argv: [], statusLine: null };
-  const statusLine = statusSetting(cwd, env);
-  return { argv: ["--plugin-dir", PLUGIN_DIR], statusLine };
+  // Every Claude Code start prunes the observer's notes (30 days, or a transcript gone), whether it observes or not: the
+  // hook only appends, and no daemon runs. A failure leaves the notes to the next start or to `vecteur observe`.
+  try { prune(env); } catch { /* kept until the next start */ }
+  if (!CAPABLE.test(version ?? "")) return { argv: [], settings: {} };
+  const statusLine = statusSetting(cwd, env), hooks = observeHooks(env, version);
+  return { argv: ["--plugin-dir", PLUGIN_DIR], settings: { ...(statusLine ? { statusLine } : {}), ...(hooks ? { hooks } : {}) } };
 }
 
 /** `vecteur statusline --refresh`: the folder's state, read once in the background (statusline.js shows it). */
