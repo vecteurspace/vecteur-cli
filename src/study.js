@@ -5,8 +5,9 @@
  * runner/takeaway.py) into a new or empty directory, after checking every member against the manifest it carries,
  * and names what was deleted on the cloud since this computer's last pull of that Project.
  * `vecteur study push <dir>` shows what would be sent; with `--yes` it sends the folder as one archive in a declared
- * push turn (`act {kind: push, digest}`, parent = the head it was pulled at): the turn adopts the folder, runs
- * `ve check` and says what moved, and the runner keeps it only when that check passes (runner/live.py push_refusal).
+ * push turn (`act {kind: push, digest}`, parent = the head it was pulled at). No cloud turn runs the `ve check` a push
+ * is judged by since the engine left it (D-342): the runner refuses every push `push_unavailable`, which this door
+ * says in the backend's words (the verb leaves with backlog v8.2 row 2e).
  * `vecteur push <dir> --project <id>` brings in a folder no pull made (first push, FIRST-PUSH-DESIGN): only into a
  * Project with no turn yet, from the marker a pull of that empty Project would write (head none, the empty folder's
  * digest, no file). The runner enforces it under the Project lock (`state_fork`: the parent is not the head;

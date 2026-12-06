@@ -16,14 +16,17 @@ import { resolveRunProject } from "./projects.js";
 import { readStore, withStoreLock, writeStore } from "./store.js";
 import { readPulled } from "./study.js";
 import { VENDORS, executingServer, runVendor, shellLine, vendorArgv } from "./vendors.js";
+import { banner, claudeInside, refreshStatus } from "./inside.js";
 
 /**
  * Where bare `vecteur` starts work (A5 §2.4, rulings 1 and F9a), in this order:
  *   1. an explicit --agent claude|codex, --cloud or --offline;
  *   2. this folder's last door; a folder linked to a cloud Project (pulled, or /link) resumes the cloud;
- *   3. the engineer's own Claude Code or Codex with the ve plugin and the Vecteur MCP (found without them: the setup is
- *      offered in place, one key, then work continues);
- *   4. the Vecteur cloud agent, with the browser sign-in when nobody is logged in.
+ *   3. the first `vecteur` on this computer opens the Vecteur cloud agent (they came for Vecteur), saying how their own
+ *      agent opens from then on; it is remembered as no folder's door (owner, 5 Dec);
+ *   4. the engineer's own Claude Code or Codex with the ve plugin and the Vecteur MCP (found without them: the setup is
+ *      offered in place, one key, then work continues), under Vecteur's banner and with Vecteur inside it (inside.js);
+ *   5. the Vecteur cloud agent, with the browser sign-in when nobody is logged in.
  * In a project the local door serves the page; nothing of the folder runs before the person checks it on purpose (ruling 25:
  * the engine's background pass reruns only what a check on this computer already ran).
  * The local door needs a POSIX `sh` for the plugin's `bin/ve`: proven on Linux, the same code on macOS (untested);
@@ -37,8 +40,9 @@ export const GET_ENGINE = [
 ];
 const LOCAL_PLATFORMS = new Set(["linux", "darwin"]);
 const note = text => process.stderr.write(`${text}\n`);
+const dim = (text, env) => process.stderr.isTTY && env.NO_COLOR === undefined ? `\x1b[2m${text}\x1b[22m` : text;
 
-function onPath(name, env) {
+export function onPath(name, env) {
   for (const dir of (env.PATH ?? "").split(delimiter)) {
     if (!isAbsolute(dir)) continue;
     try { const file = join(dir, name); accessSync(file, constants.X_OK); if (statSync(file).isFile()) return file; } catch { /* next */ }
@@ -78,9 +82,20 @@ async function pluginOf(agent, cwd, env) {
 }
 
 export async function agentState(agent, cwd, env) {
-  if (!onPath(agent, env)) return { agent, found: false, plugin: null, mcp: false };
-  const [plugin, mcp] = await Promise.all([pluginOf(agent, cwd, env), quiet([agent, "mcp", "get", "vecteur"], { cwd, env })]);
-  return { agent, found: true, plugin, mcp: mcp.code === 0 };
+  if (!onPath(agent, env)) return { agent, found: false, plugin: null, mcp: false, version: null };
+  const [plugin, mcp, version] = await Promise.all([pluginOf(agent, cwd, env), quiet([agent, "mcp", "get", "vecteur"], { cwd, env }),
+    quiet([agent, "--version"], { cwd, env })]);
+  return { agent, found: true, plugin, mcp: mcp.code === 0, version: (String(version.stdout).match(/\d+\.\d+\.\d+/) ?? [null])[0] };
+}
+
+/** The agent's argv for an interactive session, Vecteur inside it (inside.js): Claude Code gets the plugin folder and, unless
+ * the user has their own, Vecteur's status line, both for this session only. */
+export function insideArgv(agent, command, state, cwd, env) {
+  const argv = agentArgv(agent, command, state.mcp ? null : executingServer());
+  if (agent !== "claude") return argv;
+  const { argv: plugin, statusLine } = claudeInside(cwd, env, state.version);
+  if (statusLine) void refreshStatus(cwd, env).catch(() => {});      // the first paint names the Project
+  return [...argv, ...plugin, ...(statusLine ? ["--settings", JSON.stringify({ statusLine })] : [])];
 }
 
 const agentOrder = env => env.CODEX_THREAD_ID ? ["codex", "claude"] : ["claude", "codex"];
@@ -155,6 +170,18 @@ function remember(env, change) {
   try { withStoreLock(doorsFile(env), () => { const value = doors(env); change(value); writeStore(doorsFile(env), value); }); }
   catch (error) { note(`(not remembered: ${error.message})`); }
 }
+/** True the first time on this machine that `name` asks (the first `vecteur tabs`), and remembered; false if unsure. */
+export function firstTime(env, name) {
+  let first = false;
+  try {
+    withStoreLock(doorsFile(env), () => {
+      const value = doors(env);
+      if (value.seen?.[name]) return;
+      value.seen = { ...value.seen, [name]: Math.floor(Date.now() / 1000) }; writeStore(doorsFile(env), value); first = true;
+    });
+  } catch { /* an unwritable store: no hint rather than one every time */ }
+  return first;
+}
 const accountKey = login => createHash("sha256").update(JSON.stringify([login.origin, login.token])).digest("hex");
 export const rememberEmail = (login, email, env = process.env) => remember(env, value => { value.accounts[accountKey(login)] = email; });
 
@@ -183,17 +210,22 @@ export async function engine(argv, { cwd = process.cwd(), env = process.env } = 
   return spawnWait([...ve, ...argv], { cwd, env: safe(await engineEnv(cwd, env)), stdio: "inherit" });
 }
 
-export function chooseDoor({ agent, cloud, offline }, { last, linked, agents }) {
+export function chooseDoor({ agent, cloud, offline }, { last, linked, agents, first = false }) {
   if (agent) return { door: agent, why: `--agent ${agent}` };
   if (cloud || offline) return { door: "cloud", why: offline ? "--offline" : "--cloud" };
   if (last === "cloud" || agents.some(row => row.agent === last && row.found)) return { door: last, why: "this folder's last door" };
   if (linked) return { door: "cloud", why: `this folder is linked to Project ${linked.projectId}` };
+  if (first) return { door: "cloud", why: "your first vecteur on this computer", first: true };
   const own = agents.find(row => row.found && row.plugin && row.mcp) ?? agents.find(row => row.found);
   if (own) return { door: own.agent, why: `your ${VENDORS[own.agent]}` };
   return { door: "cloud", why: "no Claude Code or Codex found" };
 }
 
-async function context(command, cwd, env) {
+/** Has this person never opened a door on this machine? No door remembered and no folder's door (an install from before
+ * the rule that has used vecteur is not a first run). */
+const firstRun = env => { const value = doors(env); return !value.seen?.door && !Object.keys(value.folders).length; };
+
+async function context(command, cwd, env, { first = false } = {}) {
   const local = LOCAL_PLATFORMS.has(process.platform);
   if (command.agent && !local) {
     throw new CliError("door_unavailable", `On ${process.platform} vecteur opens the Vecteur cloud agent; your own agent with the local engine runs on Linux and macOS.`);
@@ -201,7 +233,7 @@ async function context(command, cwd, env) {
   const names = command.agent ? [command.agent] : local && !command.cloud && !command.offline ? agentOrder(env) : [];
   const agents = await Promise.all(names.map(agent => agentState(agent, cwd, env)));
   const linked = linkedProject(cwd, env);
-  return { agents, linked, choice: chooseDoor(command, { last: doors(env).folders[cwd], linked, agents }) };
+  return { agents, linked, choice: chooseDoor(command, { last: doors(env).folders[cwd], linked, agents, first: first && firstRun(env) }) };
 }
 
 /** The agent's own argv: prompt, print, session, model; the Vecteur MCP attached for this run when setup did not add it. */
@@ -219,14 +251,18 @@ export function agentArgv(agent, o, server) {
   return ["codex", ...sub, ...attach, ...model, ...(o.prompt ? [o.prompt] : [])];
 }
 
+/** A [Y/n] question: yes is y, Y or Enter alone; any other key, Ctrl+D or the end of input is no. */
 async function confirm(question) {
   const { stdin } = process;
   process.stderr.write(question);
   stdin.setRawMode(true); stdin.resume();
   try {
-    const key = (await once(stdin, "data"))[0].toString("utf8")[0];
+    const key = await new Promise(resolve => {
+      const read = chunk => { stdin.off("data", read); stdin.off("end", read); resolve(chunk?.toString("utf8")[0]); };
+      stdin.on("data", read); stdin.on("end", read);
+    });
     if (key === "\u0003") throw new CliError("cancelled", "Cancelled; nothing was changed");
-    return !["n", "N", "\u001b"].includes(key);
+    return ["y", "Y", "\r", "\n"].includes(key);
   } finally { stdin.setRawMode(false); stdin.pause(); process.stderr.write("\n"); }
 }
 
@@ -299,10 +335,16 @@ async function startView(ve, cwd, env, noBrowser) {
 
 /** Bare `vecteur` on a terminal. */
 export async function door(command, { cwd = process.cwd(), env = process.env } = {}) {
-  const { agents, linked, choice } = await context(command, cwd, env);
+  const { agents, linked, choice } = await context(command, cwd, env, { first: !env.VECTEUR_TABS });
   const local = choice.door !== "cloud";
   let state = agents.find(row => row.agent === choice.door);
-  note(`${local ? VENDORS[choice.door] : "Vecteur cloud agent"} · ${choice.why}`);
+  // The user's own agent opens under Vecteur's mark (inside.js banner); the cloud says why it opened.
+  if (local) note(`${banner(choice.door, { cwd, env, columns: process.stderr.columns || 80, color: !!process.stderr.isTTY && env.NO_COLOR === undefined,
+    why: choice.why })}\n`);
+  else note(`Vecteur cloud agent · ${choice.why}`);
+  // A first run opens Vecteur and says, dim, how the person's own agent opens from now on; it is no folder's door.
+  const own = choice.first && (agents.find(row => row.found && row.plugin && row.mcp) ?? agents.find(row => row.found));
+  if (own) note(dim(`From now on vecteur opens your ${VENDORS[own.agent]} with Vecteur inside (now: vecteur --agent ${own.agent}) · vecteur tabs shows all of them`, env));
   if (local && state.found && (!state.plugin || !state.mcp)) {
     const engine = state.plugin || await pluginSource(env);
     if (!engine) for (const line of GET_ENGINE) note(line);              // ruling 22: never a repository that is not published
@@ -316,10 +358,12 @@ export async function door(command, { cwd = process.cwd(), env = process.env } =
   if (engineAt.VE_USER && engineAt.VE_USER !== env.VE_USER) note(`The engine acts as ${engineAt.VE_USER}, your Vecteur account, in this linked folder.`);
   const kind = studyKind(cwd), ve = kind && await engineCommand(cwd, env, local ? [state] : undefined);
   if (kind && !ve) note(NO_ENGINE);                     // no check here: a received folder runs nothing before its reader acts
-  remember(env, value => { value.folders[cwd] = choice.door; });
+  // A tab of `vecteur tabs` is not a choice of door, nor is the first run's Vecteur.
+  if (!env.VECTEUR_TABS) remember(env, value => { if (!choice.first) value.folders[cwd] = choice.door; value.seen = { ...value.seen, door: value.seen?.door ?? Math.floor(Date.now() / 1000) }; });
   if (!local) return cloud(command, env, cwd);
   const stop = ve ? await startView(ve, cwd, safe(engineAt), command.noBrowser) : () => {};
-  try { return await runVendor(agentArgv(choice.door, command, state.mcp ? null : executingServer()), engineAt, { cwd }); }
+  const argv = insideArgv(choice.door, command, state, cwd, env);
+  try { return await runVendor(argv, engineAt, { cwd }); }
   finally { stop(); }
 }
 
@@ -337,7 +381,7 @@ async function cloud(command, env, cwd) {
   if (command.resume) throw new CliError("usage_invalid", "-r resumes a Claude Code or Codex session; the Vecteur session continues this folder's Project, and /history lists its Runs");
   const { startTerminal } = await import("./terminal.js");
   await startTerminal({ origin: command.origin, noBrowser: command.noBrowser, plain: command.plain, noColor: command.noColor,
-    offline: command.offline, model, prompt: command.prompt, cwd,
+    offline: command.offline, model, prompt: command.prompt, cwd, launch: command.launch,
     signIn: !command.offline && !currentLogin(env, command.origin) });
   return 0;
 }

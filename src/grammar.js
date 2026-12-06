@@ -27,7 +27,7 @@ Options
   -m, --model <model>  -C <dir>  --agent claude|codex  --cloud
   -h, --help           -V, --version
 
-More: vecteur setup claude|codex · doctor · update · help advanced
+More: vecteur tabs · setup claude|codex · doctor · update · help advanced
 `;
 
 export const ADVANCED = `Advanced: scripts, the cloud API and older forms (each keeps working)
@@ -41,10 +41,13 @@ export const ADVANCED = `Advanced: scripts, the cloud API and older forms (each 
   whoami           the signed-in account, read from the origin
   mcp              serve the Vecteur MCP on stdio (what setup registers with your agent)
   logout --local   delete this machine's login without reaching the origin
+  tabs             Vecteur, Claude and Codex in one terminal; Ctrl+Space then v, c, x or q (Space: the tab's own Ctrl+Space)
+  statusline       Vecteur's row in Claude Code's status line, from cache (--refresh reads it again)
   help engine      every verb of the ve engine (vecteur <engine verb> runs it here)
   status --json    the engine's project document, untouched
   sync --share --yes   in a Vecteur Cloud folder: send it (sync --share shows what goes first)
   --origin <url>  --plain  --no-color  --json  --offline
+  --no-auto-update   install no update by itself (also VECTEUR_NO_AUTO_UPDATE=1); vecteur update still does
 
 Older forms, kept as aliases:
   view [--no-browser]             = vecteur open [--no-browser]
@@ -87,7 +90,16 @@ function firstWord(args) {
   return -1;
 }
 
+/** `--no-auto-update` goes with any command (before a `--`): it is the CLI's, never a verb's or the engine's. */
 export function parseCommand(argv) {
+  const args = [...argv], literal = args.indexOf("--");
+  const at = args.findIndex((arg, i) => arg === "--no-auto-update" && (literal < 0 || i < literal));
+  if (at < 0) return parse(args);
+  args.splice(at, 1);
+  return { ...parse(args), noAutoUpdate: true };
+}
+
+function parse(argv) {
   let args = [...argv], dir;
   const head = args.slice(0, firstWord(args) < 0 ? args.length : firstWord(args));
   if (head.includes("-C")) {
@@ -112,8 +124,19 @@ export function parseCommand(argv) {
   if (has("-V", "--version") || (verb === undefined && has("-v"))) return { kind: "version" };
   if (has("-h", "--help")) return { kind: "help" };
   if (has("-p", "--print") && (OWN_VERBS.has(verb) || has("--ask", "-a"))) throw new CliError("usage_invalid", PROJECT_FLAG_MOVED);
+  if (verb === "tabs" && at === 0) {
+    if (args.length > 1) throw usage("vecteur [-C dir] tabs takes no options");
+    return here({ kind: "tabs" });
+  }
+  if (verb === "statusline" && at === 0) {
+    if (args.length > 2 || (args.length === 2 && args[1] !== "--refresh")) throw usage("vecteur statusline [--refresh]");
+    return { kind: "statusline", refresh: args.length === 2 };
+  }
   if (verb === "status" && at === 0 && args.length <= 2 && args.slice(1).every(arg => arg === "--json")) return here({ kind: "status", json: args.length === 2 });
-  if (verb === "sync" && at === 0) return here(parseSync(args.slice(1)));
+  // `--origin <url>` and `--json` may also come before the word, as they may for every other verb.
+  if (verb === "sync" && args.slice(0, at).every((arg, i, head) => arg === "--json" || arg === "--origin" || head[i - 1] === "--origin")) {
+    return here(parseSync([...args.slice(at + 1), ...args.slice(0, at)]));
+  }
   return here(OWN_VERBS.has(verb) ? parseVerb(args) : parseDoor(args));
 }
 

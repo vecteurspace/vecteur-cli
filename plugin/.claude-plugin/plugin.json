@@ -1,0 +1,5 @@
+{
+  "name": "vecteur",
+  "description": "Vecteur inside Claude Code: /vecteur:ask asks Vecteur's cloud agent, /vecteur:link links this folder to a Project. Loaded for one session by the vecteur CLI (--plugin-dir); nothing is installed.",
+  "author": { "name": "Vecteur" }
+}

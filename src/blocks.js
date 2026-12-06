@@ -1,7 +1,7 @@
 import { progress, plainLine, terminalText, terminalBlockLines } from "./format.js";
 import { EVENT_KINDS } from "./contract.js";
 
-function elapsed(run, now) {
+function elapsedSeconds(run, now) {
   if (!run) return null;
   const accepted = run.accepted_at;
   // Both owner duration and live age start at admission, never at local follow/restart.
@@ -9,7 +9,13 @@ function elapsed(run, now) {
   const seconds = run.terminal ? run.duration_seconds
     : Number.isSafeInteger(accepted) && accepted >= 0 && accepted <= now / 1000
       ? Math.floor(now / 1000 - accepted) : null;
-  if (!Number.isSafeInteger(seconds) || seconds < 0) return "Elapsed unavailable";
+  return Number.isSafeInteger(seconds) && seconds >= 0 ? seconds : null;
+}
+
+function elapsed(run, now) {
+  if (!run) return null;
+  const seconds = elapsedSeconds(run, now);
+  if (seconds === null) return "Elapsed unavailable";
   const pad = value => String(value).padStart(2, "0");
   return "Elapsed " + (seconds >= 3600 ? `${Math.floor(seconds / 3600)}:` : "")
     + `${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
@@ -24,7 +30,7 @@ export function runView(run, now = Date.now()) {
     subject: run ? { kind: "vecteur_run", id: run.run_id } : null,
     answer: events.findLast(event => event.kind === "synthesis")?.payload.markdown ?? "",
     artifacts: runArtifacts(events), progress: progressLine, terminal: run?.terminal ?? "",
-    blocks: runBlocks(run), elapsed: elapsed(run, now),
+    blocks: runBlocks(run), elapsed: elapsed(run, now), seconds: elapsedSeconds(run, now),
   };
 }
 
@@ -47,8 +53,9 @@ export function artifactRows(artifacts) {
   });
 }
 
-/** Pure, replay-safe projection: one block per tool call (with its result once it arrived), one per sub-agent or
- * backgrounded command (its latest state), one for the terminal, and one for any event kind this build does not know.
+/** Pure, replay-safe projection: one block per tool call (with its result once it arrived), one per note (an
+ * assistant text that is not the answer), one per sub-agent or backgrounded command (its latest state), one for the
+ * terminal, and one for any event kind this build does not know.
  * A block is committed once nothing before it is still running. */
 export function runBlocks(run) {
   if (!run) return [];
@@ -64,6 +71,8 @@ export function runBlocks(run) {
     } else if (event.kind === "tool_result") {
       const block = byCall.get(payload.call_id);
       if (block && !block.result) block.result = payload;
+    } else if (event.kind === "assistant_delta") {
+      if (typeof payload?.text === "string" && payload.text.trim()) blocks.push({ kind: "note", key: `${run.run_id}:note:${event.seq}`, seq: event.seq, text: payload.text });
     } else if (event.kind === "background") {
       const known = byItem.get(payload.id);              // each event holds the item whole: the latest wins, in place
       if (known) known.item = payload;
@@ -101,6 +110,7 @@ export function blockContent(block, { full = false } = {}) {
     if (item.result && (full || item.state === "failed")) rows.push(item.state === "failed" ? item.result : `Reply (not a status): ${item.result}`);
     return { tool: item.type === "shell" ? "Command" : `Agent ${item.name}`, title: item.title, status, rows };
   }
+  if (block.kind === "note") return { title: "Note", rows: [block.text], status: "ok" };
   if (block.kind === "unknown") return { title: `Unknown event kind: ${block.eventKind}`, rows: ["This CLI cannot read it; next: vecteur update"], status: "unknown" };
   const { call, result } = block;
   const status = result ? (result.ok ? "ok" : "failed") : block.committed ? "no result recorded" : "running";

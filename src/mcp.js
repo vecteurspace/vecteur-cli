@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
@@ -10,7 +10,11 @@ import { EVENT_KINDS, MODEL_CHOICES, STORED_WIRE_VERSIONS, TERMINAL_STATES } fro
 import { canonicalJson, fillPrompt } from "./format.js";
 import { artifactToFolder, materialAttach, SOURCE_NAME_REFUSAL } from "./exchange.js";
 import { credentialsPath } from "./credentials.js";
+import { linkedProject } from "./door.js";
+import { FolderRegistry } from "./folders.js";
+import { resolveWorkspace } from "./projects.js";
 import { readStore, withStoreLock, writeStore } from "./store.js";
+import { UPDATE_FIXES, startAutoUpdate } from "./update.js";
 
 const projectInput = z.object({ project_id: z.string().min(1) }).strict();
 // The composer's selection shape: one exact-extract selection per material source (the
@@ -121,14 +125,26 @@ function success(value) {
   };
 }
 
+/** What a refusal a newer release fixes says to the agent, by what startAutoUpdate started (update.js). Mid-protocol this
+ * server cannot start again: a newer release installs in the background, or, for an installation the CLI may not
+ * replace, the person runs the one command that updates it. */
+export function outdatedMessage(started) {
+  const old = "This Vecteur CLI is older than the origin needs";
+  return started.mode === "install"
+    ? `${old}; a newer one is installing in the background. Restart the Vecteur MCP (in Claude Code: /mcp) or the agent to use it.`
+    : `${old} and this installation does not update itself. Ask the user to run: ${started.command} ; then restart the Vecteur MCP (in Claude Code: /mcp) or the agent.`;
+}
+
 function failure(error, lifecycle = false) {
   const code = error instanceof CliError && /^[a-z][a-z0-9_]{0,63}$/.test(error.code)
     ? error.code : "internal_error";
   // A read-only (v5) Project and a retired door carry the owner's own sentence (validated by the client).
   // So does an ask refused for an unfilled workflow blank (the client kept only the server's sentence naming it).
-  const message = OWNER_WORDED.includes(code) || (code === "secret_suspected" && error.message === SOURCE_NAME_REFUSAL)
+  const message = error?.worded || OWNER_WORDED.includes(code) || (code === "secret_suspected" && error.message === SOURCE_NAME_REFUSAL)
     || (code === "field_invalid" && error.message.startsWith("The question still holds an unfilled blank: "))
     ? { message: error.message } : {};
+  const started = UPDATE_FIXES.has(code) ? startAutoUpdate({ force: true }) : null;
+  if (started) message.message = outdatedMessage(started);
   const details = Object.fromEntries((lifecycle ? ["run_id", "request_key", "parent_state_hash", "pending"] : ["run_id", "pending"])
     .filter(field => error instanceof CliError && Object.hasOwn(error, field))
     .map(field => [field, typeof error[field] === "string" ? redact(error[field]) : error[field]]));
@@ -148,7 +164,7 @@ function tool(server, name, description, inputSchema, outputSchema, call, lifecy
   });
 }
 
-export async function createVecteurMcpServer(client = new VecteurClient(), shutdownSignal = undefined) {
+export async function createVecteurMcpServer(client = new VecteurClient(), shutdownSignal = undefined, { cardPoll = 2_000 } = {}) {
   const server = new McpServer({ name: "vecteur", version: "0.1.0" });
   // Each workflow is a prompt, read from the route at start (prompts are registered before connect). An
   // unreachable or older origin starts with no prompt, never a failure: the tools do not depend on it.
@@ -251,6 +267,67 @@ export async function createVecteurMcpServer(client = new VecteurClient(), shutd
     z.object({}).strict(), z.object({ models: z.array(z.object({
       route_id: z.string(), label: z.string(), level: z.string(),
     }).strict()) }).strict(), () => ({ models: MODEL_CHOICES.filter(row => !row.hidden) }));
+
+  // This folder and its Project (the agent's working folder is this server's): /vecteur:ask and /vecteur:link (plugin/commands).
+  const webUrl = id => `${origin}/dashboard/${encodeURIComponent(id)}`;
+  const worded = (code, text) => Object.assign(new CliError(code, text), { worded: true });
+  const folderOf = () => {
+    const linked = linkedProject(cwd, process.env), id = linked?.origin === origin ? linked.projectId : null;
+    return { path: cwd, name: basename(cwd), project_id: id, web_url: id && webUrl(id) };
+  };
+  const folderOutput = z.object({ path: text, name: z.string(), project_id: z.string().nullable(), web_url: z.string().nullable() }).strict();
+  const linkOutput = z.object({ project_id: text, name: text, web_url: text, folder: folderOutput }).strict();
+  tool(server, "vecteur_project_list", "List the Vecteur Projects this login may open, and this folder's own Project (folder.project_id, null when the folder is not linked).",
+    z.object({}).strict(), z.object({ origin: text, folder: folderOutput, projects: z.array(z.object({
+      id: text, name: text, role: z.enum(["OWNER", "EDITOR", "VIEWER"]), workspace_id: text, web_url: text }).strict()) }).strict(),
+    async (_input, context) => ({ origin, folder: folderOf(), projects: (await client.projectList(signal(context)))
+      .map(row => ({ id: row.id, name: row.name, role: row.role, workspace_id: row.workspace_id, web_url: webUrl(row.id) })) }));
+  tool(server, "vecteur_project_create", "Create a Vecteur Project (in the only workspace, or the one named). It is not linked to this folder: vecteur_project_link does that.",
+    z.object({ name: z.string().min(1).max(200), workspace: z.string().min(1).optional() }).strict(), projectOutput,
+    async ({ name, workspace }, context) => client.projectCreate(name, resolveWorkspace(await client.accountMe(signal(context)), workspace), signal(context)));
+  tool(server, "vecteur_project_link", "Link this folder to one Vecteur Project: `vecteur` in this folder then resumes it, and its Study is on the web at web_url.",
+    z.object({ project_id: text }).strict(), linkOutput, async ({ project_id: projectId }, context) => {
+      const project = await client.projectGet(projectId, signal(context));       // this login may open it, or the origin says why not
+      const login = { origin, token: client.config.token, env: process.env, cwd };
+      let registry = FolderRegistry.forCredential(login);
+      if (!registry) {                     // a login this machine's folder store has not met: remember it (hashed), as sign-in does
+        registry = new FolderRegistry({ origin, accountId: (await client.accountMe(signal(context))).id, cwd, env: process.env });
+        registry.rememberLogin(client.config.token);
+      }
+      try { registry.bind(projectId); }
+      catch (error) {
+        if (!["home_binding_confirmation", "root_binding_confirmation"].includes(error.code)) throw error;
+        throw worded(error.code, `${cwd} is a broad folder (its descendants would follow it); link a project folder inside it, or run vecteur there and /link to confirm it`);
+      }
+      return { project_id: project.id, name: project.name, web_url: webUrl(project.id), folder: folderOf() };
+    });
+  // The choices card (D-344) is made from one completed Vecteur Run; an origin without the route, or with it off, says so.
+  const cardOutput = z.object({ available: z.boolean(), message: z.string().optional(), status: z.string().optional(),
+    note: z.string().optional(), card: z.record(z.string(), z.json()).optional() }).strict();
+  tool(server, "vecteur_choices_card", "The choices card of the last answer: at most five choices it rests on that the engineer did not give (choice, chosen, alternative, effect). Pass the conversation's asks and answers as text; pass project_id and run_id when the answer came from a Vecteur Run.",
+    z.object({ conversation: z.string().min(1), project_id: text.optional(), run_id: text.optional() }).strict(), cardOutput,
+    async ({ project_id: projectId, run_id: runId }, context) => {
+      if (!projectId || !runId) return { available: false, message: "This Vecteur server does not make the choices card of an answer that did not come from a Vecteur Run yet; ask through /vecteur:ask and run /vecteur:choices after its answer." };
+      const read = () => client.choices(projectId, runId, { signal: signal(context) });
+      let value;
+      try { value = await read(); }
+      catch (error) {
+        if (error.code === "route_not_found") return { available: false, message: "This Vecteur server does not offer the choices card yet." };
+        if (error.code === "choices_off") return { available: false, message: "The choices card is off on this Vecteur server." };
+        if (error.code !== "choices_unknown") throw error;
+        await client.choices(projectId, runId, { start: true, signal: signal(context) });
+        value = { status: "running" };
+      }
+      for (let tries = 0; value.status === "running" && tries < 45; tries++) {
+        await new Promise(resolve => setTimeout(resolve, cardPoll));
+        value = await read();
+      }
+      if (value.status === "running") return { available: true, status: "running", message: "The card is still being made; run /vecteur:choices again in a minute." };
+      if (!value.record) return { available: true, status: value.status, message: `No card: ${value.reason ?? value.status}.` };
+      const aside = value.record.set_aside, held = (aside?.shape ?? 0) + (aside?.chosen_not_in_answer ?? 0);
+      return { available: true, status: value.status, card: value.record,
+        ...(held ? { note: `${held} more item${held === 1 ? " was" : "s were"} set aside (not a choice, or not found in the answer).` } : {}) };
+    });
 
   tool(server, "vecteur_workflow_list", "List the guided workflows (also served as this server's prompts): what to bring, what you get, and the ask with its {{blanks}}. Fill every blank, then send it with vecteur_run_submit.",
     z.object({}).strict(), workflowListOutput, (_input, context) => client.workflows(signal(context)));

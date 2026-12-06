@@ -169,6 +169,9 @@ async function whoami(command, env = process.env) {
     : renderAccount(account, config.origin));
 }
 
+/** The parsed command, for the failure path: an error a newer release fixes is answered by updating (src/update.js). */
+let started = null;
+
 async function main() {
   refuseOldNode();
   const command = parseCommand(process.argv.slice(2));
@@ -180,12 +183,28 @@ async function main() {
     process.stdout.write(command.topic === "advanced" ? ADVANCED : HELP);
     return;
   }
+  const update = await import("../src/update.js");
+  // What an automatic update runs again: this argv from this folder, before -C moves it.
+  command.launch = { ...update.launchOf(process.argv.slice(2), process.cwd()), noAutoUpdate: !!command.noAutoUpdate };
+  if (command.noAutoUpdate) process.env.VECTEUR_NO_AUTO_UPDATE = "1";      // the tabs and agents this start opens inherit it
+  started = command;
   if (command.dir !== undefined && command.kind !== "study_push") {   // a push's dir is the folder sent, read from here
     try { process.chdir(command.dir); } catch { throw new CliError("folder_unavailable", `Folder unavailable: ${command.dir}`); }
   }
   // An older spelling keeps working; a person at a terminal learns the new one, a script hears nothing.
   if (command.alias && process.stderr.isTTY) process.stderr.write(`(now: ${command.alias})\n`);
   const terminal = process.stdin.isTTY && process.stdout.isTTY && process.env.CI === undefined;
+  // A start at a terminal checks for a newer release in the background, for the next start; scripts never do.
+  if (update.startsAutoUpdate(command.kind, terminal)) update.startAutoUpdate({ origin: command.origin });
+  if (command.kind === "statusline") {                   // Claude Code runs the fast entry itself (inside.js); this is the verb
+    if (command.refresh) await (await import("../src/inside.js")).refreshStatus();
+    else process.stdout.write(`${(await import("../src/statusline.js")).statusline()}\n`);
+    return;
+  }
+  if (command.kind === "tabs") {
+    process.exitCode = await (await import("../src/tabs.js")).tabs();
+    process.exit();                      // the agents' terminals are closed; nothing else may hold the process open
+  }
   if (command.kind === "status") {
     process.exitCode = await (await import("../src/status.js")).status(command);
     return;
@@ -339,7 +358,8 @@ async function main() {
     }
     if (!command.json) process.stdout.write(command.share ? sharePreview(preview).replace(/Nothing was sent.*\n$/, "") : humanPushPreview(preview));
     const { ack, name } = await study.push(client, prepared);
-    const run = await client.runEvents(ack.run_id, onEvent);
+    // Acknowledged: a failure of the follow names the admitted Run, so no update sends the push again.
+    const run = await client.runEvents(ack.run_id, onEvent).catch(error => { throw admittedFailure(error, ack.run_id); });
     const kept = run.terminal === "completed";
     const after = kept ? null : await study.afterRefusal(client, prepared, ack.state_hash).catch(error => ({ error: error.code }));
     if (command.json) {
@@ -405,7 +425,10 @@ function lifecycleInvocation(argv) {
   return tokens[0] === "run" && tokens[1] === "submit" && noWait;
 }
 
-main().catch((error) => {
+main().catch(async (error) => {
+  const fix = error instanceof CliError && started
+    ? await (await import("../src/update.js")).updateAfterFailure(error, started).catch(() => null) : null;
+  if (fix?.exit !== undefined) { process.exitCode = fix.exit; return; }
   const code = error instanceof CliError ? error.code : "internal_error";
   const argv = process.argv.slice(2);
   const structured = lifecycleInvocation(argv);
@@ -415,5 +438,6 @@ main().catch((error) => {
     .map(field => [field, typeof error[field] === "string" ? redact(error[field]) : error[field]]));
   // A refusal said to a person (a team act) is its one sentence alone, never its code (C22); scripts read the code elsewhere.
   process.stderr.write(structured ? canonicalJson({ code, message, ...details }) : `${error?.said ? "" : `${code}: `}${message}\n`);
+  if (fix?.hint && !structured) process.stderr.write(`${fix.hint}\n`);
   process.exitCode = code === "usage_invalid" ? 2 : 1;
 });

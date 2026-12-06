@@ -1,6 +1,6 @@
 {
   "name": "@vecteur/cli",
-  "version": "0.17.6",
+  "version": "0.18.1",
   "type": "module",
   "bin": {
     "vecteur": "bin/vecteur.js"
@@ -38,7 +38,16 @@
     "src/door.js",
     "src/status.js",
     "src/sync.js",
-    "src/vendors.js"
+    "src/vendors.js",
+    "src/tabs.js",
+    "src/inside.js",
+    "src/statusline.js",
+    "src/verify.js",
+    "src/verify-rule.js",
+    "plugin/.claude-plugin/plugin.json",
+    "plugin/commands/ask.md",
+    "plugin/commands/choices.md",
+    "plugin/commands/link.md"
   ],
   "scripts": {
     "test": "node --test tests/*.test.js",
@@ -50,13 +59,16 @@
     "node": ">=20"
   },
   "dependencies": {
+    "@lydell/node-pty": "1.1.0",
     "@modelcontextprotocol/server": "2.0.0",
+    "@xterm/headless": "6.0.0",
     "string-width": "7.2.0",
     "wrap-ansi": "9.0.2",
     "zod": "4.4.3"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.0.0"
+    "@modelcontextprotocol/client": "2.0.0",
+    "@xterm/addon-serialize": "0.14.0"
   },
   "description": "The Vecteur command line — one login, the same product as the web app, from any directory.",
   "license": "UNLICENSED",

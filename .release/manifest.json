@@ -2,7 +2,7 @@
   "files": {
     ".github/workflows/release.yml": {
       "mode": 420,
-      "sha256": "8d7dc316ce5addb92546b035a296c8565ec9f5e11473d0b31b4d8df77a0181e4"
+      "sha256": "01f107d113f040471984cb08b7ba2a38945a3f41aea2653811cd1da75247e514"
     },
     ".release/verify.py": {
       "mode": 420,
@@ -10,19 +10,35 @@
     },
     "README.md": {
       "mode": 420,
-      "sha256": "1061e30b013c56106738659d55a531fd874f16e2696a8c23036485d4f09e922e"
+      "sha256": "f551e6b44d682787e3d368b10acb87485af264959e9fefabe90690f60b7bb535"
     },
     "bin/vecteur.js": {
       "mode": 493,
-      "sha256": "cd5370854033d7639e1db67d47295cd835c4e49231e92361317b9fe3ae0a7d6a"
+      "sha256": "cd73852725f7ec57b559e4e7c942a03f7d7015f44759f8f8f5a85e9eac59f851"
     },
     "package.json": {
       "mode": 420,
-      "sha256": "9ec9335e1ccd8bd88559a9fe6b6e1cbe61b8eef5b4457d9e5325f5bd2501af75"
+      "sha256": "8202cf70312994bbb2511c3448bca16a891e5c661900287a95b4441d3a911d12"
+    },
+    "plugin/.claude-plugin/plugin.json": {
+      "mode": 420,
+      "sha256": "1d86f27c0c52acb7bfcbc0706e23abbcab8433034d950791f1e44acc851496a7"
+    },
+    "plugin/commands/ask.md": {
+      "mode": 420,
+      "sha256": "2466f6dbbf5005a59045ef69abc3335d05f0a27c21bb0b91e031aee978be87db"
+    },
+    "plugin/commands/choices.md": {
+      "mode": 420,
+      "sha256": "81696802b7ffd9d239804cee2c8fd59eafa9ddb7c9673d1386546c2c7c120bc9"
+    },
+    "plugin/commands/link.md": {
+      "mode": 420,
+      "sha256": "5b8f547c8923c525f2e111a4e39ae0a21c358bf72478de249a99918e8bfcb577"
     },
     "src/blocks.js": {
       "mode": 420,
-      "sha256": "49729fc05886bb5a0bee48c1953d5462c8cbfbbc55fc2b2f87eb7036764caaa8"
+      "sha256": "a881805408d23677fa4ee3c6b7e7ab8d7278f6a96aab84f319e896f1783a2c7d"
     },
     "src/browser.js": {
       "mode": 420,
@@ -30,15 +46,15 @@
     },
     "src/client.js": {
       "mode": 420,
-      "sha256": "7c24f811fbdad6960dc46ea69921369424abf5e3311c84db4ccc35fa3937d122"
+      "sha256": "2d1080861fd0f353f90177690ecead88bdead83f0bb01785fe69197b929117d4"
     },
     "src/commands.js": {
       "mode": 420,
-      "sha256": "f1faa73b45a8c45776dfa687fda4873dd33c55bcc1ba5c852f196a202506683e"
+      "sha256": "310ab8b9a590a9b28ab30887065b5159d48411b7ba9849b0061f2f447d6176fb"
     },
     "src/contract.js": {
       "mode": 420,
-      "sha256": "3b120720995794ecee852af0da0e584215dd84057d7fef983938f33d1dbc6cf3"
+      "sha256": "cd4176ca69936a916f7ab0bd6d6d9f697a27721dd3f43f93046c33e3cf4f3bfb"
     },
     "src/credentials.js": {
       "mode": 420,
@@ -46,11 +62,11 @@
     },
     "src/diagnostics.js": {
       "mode": 420,
-      "sha256": "2309c900bdc8e2ec177464877317ba88cfeebbfd6eb2708ace5251124dcb1b97"
+      "sha256": "08d7400f90a732d05223f9dbb9c1473dda6021a477f7d0c272c2ea2d3baf22ce"
     },
     "src/door.js": {
       "mode": 420,
-      "sha256": "7cb61ff5f27ec1fa6943cbedc9f277bf73f1eb8754714d99433e6a43dfd8f5ab"
+      "sha256": "353b957899d17bbe5daaea80710c81186ee6c92df64eb4cd83968ec1b081fe14"
     },
     "src/download.js": {
       "mode": 420,
@@ -70,15 +86,19 @@
     },
     "src/format.js": {
       "mode": 420,
-      "sha256": "90b0bf12a55a87309be96d6e76f85906c5671df791fe53802d9aee19bc1ed1d3"
+      "sha256": "855ffa1bec0d810f5a165e8d47867e8b98c6a4e57cbe6982b180ef1192651959"
     },
     "src/grammar.js": {
       "mode": 420,
-      "sha256": "514c927a8f5446cade1fe90ae6aadf259bb6d6ede6bda370ceb86ce6b345101a"
+      "sha256": "4d5f89f6310381bff920596deb5bcdb2d29c7fcdba22b5bc1014270d644a524d"
     },
     "src/input.js": {
       "mode": 420,
       "sha256": "6d8e0127728b5cd5e875fc7cfed0adfac638b69f678be9b0565fc4a857ab9505"
+    },
+    "src/inside.js": {
+      "mode": 420,
+      "sha256": "91457dc9a7e3b9cac77edabd6b3ed44d1516392447b7a87d526c487480b325df"
     },
     "src/localfiles.js": {
       "mode": 420,
@@ -90,7 +110,7 @@
     },
     "src/mcp.js": {
       "mode": 420,
-      "sha256": "637bade8f732b094d75c386efe2646eb2231740d45a83f1c63f810bc75cc11c3"
+      "sha256": "84e20828e598be05a836fd75be3bc59a228f19ff35b2f760dace009c3661fb04"
     },
     "src/preferences.js": {
       "mode": 420,
@@ -98,15 +118,19 @@
     },
     "src/projects.js": {
       "mode": 420,
-      "sha256": "fa48ae3eb6c7c728b3050d6e78bdcd89556c8a5676e762cb89c98ec83deab0b3"
+      "sha256": "dc894500d85e8faac809a545857c001d5d0cda11a8d76367da1edd95c553e571"
     },
     "src/session.js": {
       "mode": 420,
-      "sha256": "90e42c112c530c4df2c8c2e65c8c72c47196739ca075d3e4c79eb19ed7bff11a"
+      "sha256": "827bcfba5371169fca8184a58b600e4be2f1eba939f62d80c297d3adb6acd278"
     },
     "src/status.js": {
       "mode": 420,
       "sha256": "0f0b397e95653da8e71db15d3d85c6356ba40e120be8e67dc6c2d40afcaab474"
+    },
+    "src/statusline.js": {
+      "mode": 420,
+      "sha256": "f64da4b3b801a1217a1742a14123afe7cfb99d39709618bf6c097191f255caac"
     },
     "src/stop-words.js": {
       "mode": 420,
@@ -118,27 +142,39 @@
     },
     "src/study.js": {
       "mode": 420,
-      "sha256": "c633566a9a773454982c529085236788ec0c45767b0f1e3612a6b025ebe2eb73"
+      "sha256": "c7b6764e116e3bf370306304cda6e80f2751e9efdc8added8cb729b1e34bee3e"
     },
     "src/sync.js": {
       "mode": 420,
       "sha256": "c8f2e0bbae8441e0737b2e7638c62b9bcfbaebb87cf04c7b6b7e2354a7c33ef8"
     },
+    "src/tabs.js": {
+      "mode": 420,
+      "sha256": "3c865f5e6c031f1e1a89bf2e37a6cf1bf1df18e972fceee1f2acbc19b4939a3f"
+    },
     "src/terminal.js": {
       "mode": 420,
-      "sha256": "e5c4e1d782e96e1bcb7508358da757d6919538466e0968c1f45547df1490e1e5"
+      "sha256": "51eb9ec7c6bd505eb9a6f41611d2a28024c839963ecfbbc96cee73521938f7ab"
     },
     "src/tui/view.js": {
       "mode": 420,
-      "sha256": "1be6f4960b6faab791e1943f4611c127cd21fdb1e27d1f967a53b3bf435adcfb"
+      "sha256": "36b0e6a7026f85a8d52b8177d1cf7d1733ad7f577e2901b4942c9241f7324ba6"
     },
     "src/update.js": {
       "mode": 420,
-      "sha256": "d6c60dd1d8a1624afcfb93d0d223813383efce554c2509292150aa6622a3024a"
+      "sha256": "917468296d3a8e1bbdad6c927b489a8ad042ddf4ba45929c47eb12c32bb76b4e"
     },
     "src/vendors.js": {
       "mode": 420,
       "sha256": "6d3a477cc74fa39f595c096b89e25135f85948e8dd222d809327074b293c6052"
+    },
+    "src/verify-rule.js": {
+      "mode": 420,
+      "sha256": "87f620e22f29872fec41b60c53f924676c9eb487175fbb5dff07fca839afb98f"
+    },
+    "src/verify.js": {
+      "mode": 420,
+      "sha256": "e2c2ee8625e5d8f7329dae8152f46651421f727c52abedf1eaa65a81fc5998e0"
     },
     "src/wire.js": {
       "mode": 420,
@@ -147,13 +183,13 @@
   },
   "release": {
     "cli": {
-      "contract_identity": "api-sha256:6d9aa5a004544fa085eef950f62a3cbfe8481d4754c3ab30083d06d7ec27d93b;run-wire-sha256:cae5017212512588f9ca2320ee348a92f39131505ef386d0733181d0cf4a2c3d",
-      "integrity": "sha512-3/SOWB82jcpxb9vnHFjlrkukljzVo4vmrKFe+sDa+rrCp1LXR4t2APR/quw1s4ZQZKMcrJMXpwPi2ZruJxsy7A==",
+      "contract_identity": "api-sha256:37df2a547ab73eba1e283458de7fd9dba21fd43aa1e813b903cc5ff02d78fc03;run-wire-sha256:59680d35114dabeb8993f173bf40411eb966a127c2edab3db5c607a55d3791bf",
+      "integrity": "sha512-0YCQYoTgWYGuPQcrBNOaRIW7GiyJzF1wrf+VGJUnIWr6jW7veK/e9vQrpzvP9A08Syv5nbmj8sIDrriI1M+KfA==",
       "package": "@vecteur/cli",
-      "version": "0.17.6"
+      "version": "0.18.1"
     },
     "schema": "release-cli.v1",
-    "tag": "v7.3.0"
+    "tag": "v8.0.0"
   },
   "tracked": [
     ".github/workflows/release.yml",
@@ -162,6 +198,10 @@
     "README.md",
     "bin/vecteur.js",
     "package.json",
+    "plugin/.claude-plugin/plugin.json",
+    "plugin/commands/ask.md",
+    "plugin/commands/choices.md",
+    "plugin/commands/link.md",
     "src/blocks.js",
     "src/browser.js",
     "src/client.js",
@@ -177,6 +217,7 @@
     "src/format.js",
     "src/grammar.js",
     "src/input.js",
+    "src/inside.js",
     "src/localfiles.js",
     "src/markdown.js",
     "src/mcp.js",
@@ -184,14 +225,18 @@
     "src/projects.js",
     "src/session.js",
     "src/status.js",
+    "src/statusline.js",
     "src/stop-words.js",
     "src/store.js",
     "src/study.js",
     "src/sync.js",
+    "src/tabs.js",
     "src/terminal.js",
     "src/tui/view.js",
     "src/update.js",
     "src/vendors.js",
+    "src/verify-rule.js",
+    "src/verify.js",
     "src/wire.js"
   ]
 }

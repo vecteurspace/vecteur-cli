@@ -2,6 +2,7 @@ import { runBlocks, runArtifacts, artifactRows, blockText } from "./blocks.js";
 import { MODEL_CHOICES, PLAN_WORDS, STOP_ACTION_HREFS, TERMINAL_STATES } from "./contract.js";
 import { STOP_WORDS } from "./stop-words.js";
 import { CliError } from "./errors.js";
+import { projectName } from "./statusline.js";
 
 /** Terminal presentation only; exact copy and JSON paths retain the original bytes. */
 export const terminalText = value => String(value ?? "").replace(/[\x00-\x08\x0b\x0c\x0d\x0e-\x1f\x7f-\x9f]/g,
@@ -142,7 +143,8 @@ export function runSections(value, { projectId, stopOffer, origin } = {}) {
   const project = projectId ? ` --project ${shellQuote(projectId)}` : "";
   const tail = [`Run: ${plainLine(value.run_id)}`, ...(terminal ? terminalBlockLines(value) : [])];
   for (const event of value.events) {
-    if (event.kind === "review") tail.push(`Review: ${plainLine(event.payload.verdict)}`);
+    // A review's verdict word is the reviewer's, never a reading of a number: /verify prints the reading (src/verify.js).
+    if (event.kind === "review") tail.push(`Verify record: vecteur artifact get ${shellQuote(event.payload.cas_ref)}${project}`);
     if (event.kind === "study") tail.push(`Study record: vecteur artifact get ${shellQuote(event.payload.cas_ref)}${project}`);
   }
   return { blocks: runBlocks(value), state: terminal?.state ?? "", answer: terminal?.answer, duration_seconds: value.duration_seconds,
@@ -159,7 +161,7 @@ export function humanRun(value, { projectId, cost, stopOffer, origin, shownKeys 
  * at a limit, the stop card. Rows already printed live are not repeated. */
 export function humanRunSections(run, { cost, shownKeys = new Set() } = {}) {
   const lines = [];
-  const trace = run.blocks.filter(block => block.kind !== "terminal" && !shownKeys.has(block.key));
+  const trace = run.blocks.filter(block => !["terminal", "note"].includes(block.kind) && !shownKeys.has(block.key));
   if (trace.length) lines.push("Working:", ...trace.map(block => `  ${blockText(block)}`), "");
   if (run.answer) lines.push(run.answer, "");
   else if (run.state) lines.push("No answer was published for this Run.", "");
@@ -196,8 +198,8 @@ export function human(value, options = {}) {
   if (value && typeof value === "object" && typeof value.run_id === "string") {
     return humanRun(value, options);
   }
-  if (value && typeof value === "object" && typeof value.name === "string") {
-    return `${value.name} (${value.id})\n`;
+  if (value && typeof value === "object" && typeof value.name === "string") {      // a Project's name: any member sets it
+    return `${projectName(value.name, Infinity)} (${value.id})\n`;
   }
   return canonicalJson(value);
 }

@@ -17,7 +17,7 @@ Ctrl+K/U: cut line tail/head. Ctrl+Y: restore cut. Ctrl+_: undo edit.
 Up/Down: multiline movement, then history at its boundary. Ctrl+R: search history.
 ? on empty input: shortcuts. Ctrl+O: full block details. Ctrl+L: redraw.
 Ctrl+C with text clears it (Ctrl+_ restores). Empty idle Ctrl+C twice exits.
-Esc twice or empty Ctrl+C twice requests cancellation of the same cloud Run.
+Esc twice, or Ctrl+C twice on empty input, stops the current cloud Run; the first press only asks, and completed work stays.
 Ctrl+D on empty input saves and detaches; the cloud Run continues. /quit also exits.`;
 
 const rows = [];
@@ -39,7 +39,7 @@ add("drafts", "Recover a saved draft", s => s.recoverDraft());
 add("clear", "Clear this draft; Ctrl+_ restores the edit", s => { s.lastClearedDraft = s.draft; s.setDraft(""); });
 add("mode", "Model, execution location and payer", s => s.message(s.modeDetails()));
 add("model", "Choose the next Run's model", s => s.modelChoice(), { requires: "login" });
-add("deep", "Deep engineering off or on for the next Runs (on by default with Pro)", s => s.toggleDeep(), { requires: "login" });
+add("deep", "Deep engineering on or off for your next asks (off until turned on)", s => s.toggleDeep(), { requires: "login" });
 add("usage", "Read the Project's server-authored usage", async s => {
   if (!s.project) throw new CliError("project_unavailable", "Choose a Project first with /project");
   const client = s.client, project = s.project;
@@ -125,6 +125,7 @@ add("download", "Save and verify a result file", (s, argument) => {
 }, { argument: "<number> [path]", required: true, requires: "login" });
 add("export", "Export the answer, Run record and verified files to a new folder", (s, path) => s.exportRun(path || undefined), { argument: "[folder]", requires: "login" });
 add("copy", "Copy the exact answer or save it to a new file", (s, path) => s.copy(path || undefined), { argument: "[path]" });
+add("verify", "A second agent recomputes the study's deciding numbers; asks before spending", s => s.verify(), { requires: "edit" });
 add("cancel", "Request cancellation; keep completed work", s => s.cancel(), { requires: "run" });
 add("details", "Read the current or numbered block in full", (s, argument) => {
   const blocks = runBlocks(s.run);
@@ -151,6 +152,7 @@ export function unavailable(row, session) {
   if (session.offline) return "Offline — /resume";
   if (!session.account) return "Sign in — /login";
   if (row.requires === "login") return "";
+  if (row.requires === "edit") return session.project?.role === "VIEWER" ? "Read-only Project" : "";
   if (session.project?.role === "VIEWER") return "Read-only Project";
   return session.run?.open ? "" : "No running Run";
 }
@@ -164,7 +166,7 @@ export function completions(query = "", session, all = false) {
 export function help(query = "", session) {
   const all = query.trim() === "all";
   return completions(all ? "" : query, session, all).map(row => `/${row.name}${row.argument ? " " + row.argument : ""} — ${row.description}${row.disabled ? ` (${row.disabled})` : ""}`).join("\n")
-    + `\n${all ? "" : "/help all lists every command. "}/shortcuts lists every key. Esc twice cancels the current Run.`;
+    + `\n${all ? "" : "/help all lists every command. "}/shortcuts lists every key. Esc twice stops the current Run.`;
 }
 export const HELP = help();
 export async function command(session, input) {

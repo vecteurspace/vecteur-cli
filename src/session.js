@@ -16,10 +16,12 @@ import { ARTIFACT_MEDIA_TYPES, MODEL_CHOICES } from "./contract.js";
 import { OWNER_WORDED } from "./client.js";
 import { attachmentName } from "./exchange.js";
 import { openBrowser } from "./browser.js";
+import { REVIEW_ASK, VERIFY_WORDS, carriedSheetWords, reviewAt, reviewEstimate, sheetOf, verifyLines } from "./verify.js";
 
 export const NEW_FOLDER = "New folder — send an ask or /link an existing Project";
 const AUTH_ERRORS = new Set(["pat_expired", "pat_invalid", "pat_revoked"]);
 const TRANSIENT = new Set(["request_failed", "request_timeout", "terminal_invalid"]);
+const RECORD_MAX_BYTES = 4 * 1024 * 1024;   // a study or review record is small JSON; anything larger is not read
 
 /** One cloud session, two real renderers. It owns no terminal, device or native-agent runtime. */
 export class Session extends EventEmitter {
@@ -294,7 +296,7 @@ export class Session extends EventEmitter {
           this.status = "Running";
           this.change(); void this.follow().catch(error => this.report(error));
         }
-        else { this.status = newest.terminal; if (await this.announceRun()) await this.announceFooter(this.project.id); this.change(); await this.offerSaves(); }
+        else { this.status = newest.terminal; if (await this.announceRun()) { await this.announceFooter(this.project.id); await this.afterRun(this.run); this.offerDeep(); } this.change(); await this.offerSaves(); }
       } else { this.run = null; this.change(); }
     }
   }
@@ -318,6 +320,19 @@ export class Session extends EventEmitter {
     catch { /* A missing cost read is explicitly unavailable, never a guessed amount. */ }
     if (this.run === run && !this.closed) this.message(turnFooter(run, cost), "turn-footer", { run, value: cost });
   }
+
+  /** Deep engineering per ask (D-342): after a completed quick answer of the writer, on a plan that includes Deep, one
+   *  short line names /deep, once per session, as the web's one-line offer does; what Deep does and costs is the
+   *  server's sentence, which /deep prints when it turns Deep on. Nothing reaches the agent. */
+  offerDeep() {
+    const run = this.run, deep = this.deepCapability();
+    if (this.deepOffered || this.closed || !run || run.terminal !== "completed" || run.review || run.depth === "deep" || this.depth === "deep"
+      || deep?.state !== "available") return;
+    this.deepOffered = true;
+    this.message("Quick answer. /deep turns Deep on for your next asks.");
+  }
+
+  deepCapability() { return this.account?.capabilities?.find(row => row.id === "deep_engineering" && row.affordance === "composer-preference"); }
 
   recoverDraft() {
     return this.transition(async () => {
@@ -487,7 +502,7 @@ export class Session extends EventEmitter {
     if (this.draft === pending.body.ask) { clearTimeout(this.draftTimer); this.draft = ""; }
     this.attachments = [];
     this.message(pending.body.ask, "user");
-    this.run = { ...ack, ask: pending.body.ask, events: [], terminal: "", open: true };
+    this.run = { ...ack, ask: pending.body.ask, ...(pending.body.depth ? { depth: pending.body.depth } : {}), events: [], terminal: "", open: true };
     this.status = "Running"; this.change();
   }
 
@@ -521,11 +536,13 @@ export class Session extends EventEmitter {
             run.events.push(event); this.status = "Running"; this.change();
           }, controller.signal, [...run.events]);
           if (generation !== this.generation) return;
-          this.run = { ...direct, accepted_at: run.accepted_at, ask: run.ask, open: !direct.terminal };
+          this.run = { ...direct, accepted_at: run.accepted_at, ask: run.ask, ...(run.depth ? { depth: run.depth } : {}), ...(run.review ? { review: true } : {}), open: !direct.terminal };
           this.status = direct.terminal === "budget" ? "Paused at a limit" : direct.terminal;
-          await this.announceRun();
+          const announced = await this.announceRun();
           if (generation !== this.generation) return;
           await this.announceFooter(projectId);
+          if (generation === this.generation) await this.afterRun(this.run);
+          if (announced && generation === this.generation) this.offerDeep();
           this.change(); await this.offerSaves().catch(error=>this.report(error)); return;
         } catch (error) {
           if (controller.signal.aborted || this.closed || generation !== this.generation) return;
@@ -861,6 +878,117 @@ export class Session extends EventEmitter {
     await this.loadNewest();
   }
 
+  /** A study or review record, read by its digest from the Project's store; small JSON, bounded. */
+  async readRecord(projectId, casRef) {
+    const chunks = []; let size = 0;
+    await this.client.artifactGet(casRef, projectId, chunk => {
+      size += chunk.byteLength;
+      if (size > RECORD_MAX_BYTES) throw new CliError("record_too_large", "The record is larger than this terminal reads");
+      chunks.push(chunk);
+    });
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  }
+
+  /** The study record the Project's newest writer Run announced (a review Run announces none), from its history page. */
+  async newestStudy(projectId, page) {
+    for (const row of page.runs) {
+      if (row.request.review) continue;
+      const event = row.response.events.findLast(item => item.kind === "study");
+      if (event) return this.readRecord(projectId, event.payload.cas_ref);
+    }
+    return null;
+  }
+
+  /** Whether a review Run of `page` is of the study's sheet (`sheet_of`), as the web's `reviewOf` reads it: its record
+   * names that sheet's digest, or no record of it can be read and it sits after the sheet's turn. */
+  async sheetReviewed(projectId, page, study) {
+    for (const row of page.runs) {
+      if (!row.request.review) continue;
+      const event = row.response.events.findLast(item => item.kind === "review");
+      const record = event ? await this.readRecord(projectId, event.payload.cas_ref).catch(() => null) : null;
+      if (record ? record.sheet_sha256 === study.sheet_of.sha256 : reviewAt(study, page.runs, row.response.run_id) > study.sheet_of.turn) return true;
+    }
+    return false;
+  }
+
+  /** After a Run this terminal printed: a review Run's reading, per deciding number; after a completed writer Run whose
+   * record names a readable sheet (whichever turn wrote it) that no review is of, one dim offer of /verify, once per
+   * session. A failed read says so and fails nothing. */
+  async afterRun(run) {
+    const project = this.project;
+    if (!run?.terminal || !project) return;
+    const review = run.events.findLast(event => event.kind === "review");
+    try {
+      if (review || run.review) {
+        if (!review) { this.message(VERIFY_WORDS.unread); return; }
+        const page = await this.client.projectHistory(project.id, { limit: 25 });
+        const study = await this.newestStudy(project.id, page);
+        if (this.project !== project) return;
+        // Every readable review of this very sheet, oldest first: a later one never silently replaces an earlier one.
+        const reviews = [];
+        for (const row of [...page.runs].reverse()) {
+          const event = row.request.review && row.response.events.findLast(item => item.kind === "review");
+          if (!event || !study?.sheet_of) continue;
+          const record = await this.readRecord(project.id, event.payload.cas_ref);
+          if (record?.sheet_sha256 === study.sheet_of.sha256 && record.findings)
+            reviews.push({ at: reviewAt(study, page.runs, row.response.run_id), stopped: row.response.terminal !== "completed", set_aside: record.set_aside, findings: record.findings });
+        }
+        const own = await this.readRecord(project.id, review.payload.cas_ref);
+        if (this.project !== project) return;
+        if (!study?.sheet_of || own?.sheet_sha256 !== study.sheet_of.sha256 || !reviews.length) {
+          this.message("This Verify is of an earlier sheet of the study; its reading is not shown against the current one.");
+          return;
+        }
+        this.message(verifyLines(sheetOf(study), reviews));
+        return;
+      }
+      if (this.verifyOffered || run.terminal !== "completed" || project.role === "VIEWER") return;
+      const event = run.events.findLast(item => item.kind === "study");
+      if (!event) return;
+      const study = await this.readRecord(project.id, event.payload.cas_ref);
+      if (this.project !== project || this.verifyOffered || !study?.sheet_of) return;       // whichever turn wrote it
+      if ((await this.client.projectNewestRun(project.id))?.review) return;                  // a review started meanwhile
+      const page = await this.client.projectHistory(project.id, { limit: 25 });
+      if (this.project !== project || this.verifyOffered || await this.sheetReviewed(project.id, page, study)) return;
+      this.verifyOffered = true;
+      const carried = carriedSheetWords(study);
+      this.message(carried ? `${VERIFY_WORDS.hint}. ${carried}` : VERIFY_WORDS.hint, "hint");
+    } catch (error) {
+      if (review) this.message("Verify's reading could not be read now; it is in the Study on the web, or run /verify again later.");
+    }
+  }
+
+  /** `/verify`: the shipped independent review Run on the current Project's latest study, after its cost is confirmed.
+   * The run is the web's (`review: true`, its own words, no depth, no case, no file); the runner refuses a study with
+   * no readable sheet (409 `review_no_sheet`), and so does this command before asking. */
+  verify() {
+    return this.transition(async () => {
+      this.requireLogin();
+      const project = this.project;
+      if (!project) throw new CliError("project_unavailable", "Choose a Project first with /project");
+      if (project.role === "VIEWER") throw new CliError("role_forbidden", "Editor access is required to verify a study");
+      if (this.run?.open) throw new CliError("run_busy", "Wait for the current Run to end, then /verify");
+      if (this.registry.state().pendingRun) throw new CliError("submission_pending", "Use /resume to resolve the interrupted submission first");
+      const page = await this.client.projectHistory(project.id, { limit: 25 });
+      const study = await this.newestStudy(project.id, page);
+      if (this.project !== project) return;
+      if (!study?.sheet_of) throw new CliError("review_no_sheet", "There is no study sheet to recompute yet.");
+      const carried = carriedSheetWords(study);
+      const answer = await this.choose(`${VERIFY_WORDS.offer} ${carried ? `${carried} ` : ""}${reviewEstimate(page.runs)} Start it?`, [
+        { label: "Start Verify", value: "start" }, { label: "Cancel — nothing is spent", value: "cancel" },
+      ]);
+      if (answer !== "start" || this.project !== project) { this.message("Verify not started; nothing was spent."); return; }
+      await withAdmissionLock(async () => {
+        const newest = await this.client.projectNewestRun(project.id);
+        if (newest && !newest.terminal) throw new CliError("run_busy", "Another terminal has an open Run; /verify when it ends");
+        const body = { ask: REVIEW_ASK, review: true, parent_state_hash: newest?.state_hash ?? null, ...(this.model ? { model_choice: this.model } : {}) };
+        await this.admitPendingLocked(this.registry.reserveRun(project.id, body, null));
+      }, this.env);
+      this.run.review = true;
+      void this.follow().catch(error => this.report(error));
+    });
+  }
+
   requireLogin() {
     if (this.offline) throw new CliError("offline", "Working offline; /resume reconnects. Your draft is kept.");
     if (!this.account) throw new CliError("login_required", "Use /login first; your draft and Run are kept");
@@ -912,14 +1040,16 @@ export class Session extends EventEmitter {
   }
 
   modeDetails() {
-    return `Execution: Vecteur cloud\nPayer: Project organization ${this.account?.org_id ?? "(sign in first)"}\nNext model: ${this.view().model}\nDeep engineering: ${this.depth === "quick" ? "off (quick)" : this.depth === "deep" ? "on" : "plan default (on with Pro)"}\nLast Run model: ${this.run?.requested_route_id || "not known"}`;
+    return `Execution: Vecteur cloud\nPayer: Project organization ${this.account?.org_id ?? "(sign in first)"}\nNext model: ${this.view().model}\nDeep engineering: ${this.depth === "deep" ? "on" : "off (quick; /deep turns it on)"}\nLast Run model: ${this.run?.requested_route_id || "not known"}`;
   }
 
-  /** v6.2 deep engineering (D-252): the plan's default (deep with Pro, quick on Free) until /deep switches it; then it
-   *  alternates quick and deep. The server refuses deep on Free (deep_unentitled) with the upgrade it names. */
+  /** Deep engineering per ask (D-342): off (quick) until /deep turns it on for the next asks; /deep again turns it off.
+   *  The server refuses deep on Free (deep_unentitled) with the upgrade it names. */
   toggleDeep() {
-    this.depth = this.depth === "quick" ? "deep" : "quick";
-    this.message(this.depth === "quick" ? "Deep engineering off: the next Runs are quick." : "Deep engineering on for the next Runs (Pro): simulates the dated period, gives ranges and a second method; up to about 45 minutes and a higher cost.");
+    this.depth = this.depth === "deep" ? "quick" : "deep";
+    const reason = this.deepCapability()?.reason;
+    this.message(this.depth === "quick" ? "Deep engineering off: your next asks are quick."
+      : `Deep engineering on for your next asks, until /deep again.${reason ? ` ${reason}` : ""}`);
   }
 
   statusDetails() {

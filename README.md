@@ -13,9 +13,17 @@ vecteur
 
 1. `--agent claude|codex` or `--cloud` (`--offline`: a draft with no network);
 2. this folder's last door; a folder linked to a cloud Project (`vecteur sync PROJECT_ID`, or `/link`) resumes the cloud;
-3. your own Claude Code or Codex with the `ve` plugin and the Vecteur MCP. Found without them, `vecteur` offers to
-   add them (one key, then it continues); `vecteur setup claude|codex` does the same on its own;
-4. the Vecteur cloud agent, which opens the browser sign-in when nobody is logged in.
+3. your first `vecteur` on this computer opens the Vecteur cloud agent, with one dim line saying that `vecteur` opens
+   your own agent from then on (`vecteur --agent claude` at once) and that `vecteur tabs` shows all of them;
+4. your own Claude Code or Codex with the `ve` plugin and the Vecteur MCP. Found without them, `vecteur` offers to
+   add them (one key, then it continues); `vecteur setup claude|codex` does the same on its own. It opens under
+   Vecteur's mark (`Vecteur × Claude Code`, the folder's Project, what Vecteur adds), and Claude Code gets, for that
+   session only, `/vecteur:ask` (the cloud agent), `/vecteur:link` and
+   Vecteur's status line (kept off when you set your own `statusLine`); no settings file of yours is written;
+5. the Vecteur cloud agent, which opens the browser sign-in when nobody is logged in.
+
+`vecteur tabs` puts Vecteur, Claude Code and Codex in one terminal: Ctrl+Space, then `v`, `c` or `x` switches (Ctrl+Space
+twice: back to the last tab), `q` quits.
 
 In a study folder `vecteur` first runs `ve check` (a missing state is never a refusal), and the local door serves the
 project's page (`--no-browser` prints its URL). Without a terminal it prints `vecteur status` and exits 0; scripts use
@@ -203,7 +211,9 @@ Plain mode and `TERM=dumb` emit no escape bytes: only an input read consisting e
 CRLF submits. A read containing text before its final CR/CRLF stays a draft; all CR/CRLF delimiters
 in that read become newlines. An unmarked paste split into a lone CR/CRLF read can therefore
 submit early; coalesced text and Enter stay in the draft.
-The rich view uses normal terminal scrollback. `vecteur --plain` gives a linear view;
+The rich view draws the session as Claude Code 2.1.337 draws its own (ask band, `● Tool(args)` calls with their
+`⎿` results, folded reads, the working line, the input between two rules, the footer) and uses normal terminal
+scrollback; Esc twice stops a running Run (the first press asks in the footer) and Up recalls the session's earlier inputs. `vecteur --plain` gives a linear view;
 `NO_COLOR=1 vecteur` or `--no-color` removes styling. `TERM=dumb` selects the linear view.
 Bare invocation in a pipe or CI prints `vecteur status`; the signed-in account is `vecteur whoami`.
 
@@ -211,7 +221,7 @@ Bare invocation in a pipe or CI prints `vecteur status`; the signed-in account i
   `/unlink` removes that association for this subtree and preserves the draft. `/name` renames
   the current Project or names the one created on first send. `/history` loads older Runs on demand.
 - `/model` selects the next Run's model from the product's model choices (Auto is the default).
-- `/deep` turns deep engineering off (quick Runs) or back on; with Pro deep is the default, on Free the server refuses it and names the upgrade.
+- `/deep` turns deep engineering on for your next asks, and off again; every ask is quick until it is turned on. After a completed quick answer, on a plan that includes it, the terminal names `/deep` once per session. On Free the server refuses it and names the upgrade.
   `/mode` explains model, execution location and payer. Runs execute in Vecteur cloud.
 - `@` completes local paths. A whole filename in your ask offers attachment after local
   checks (at most three offers; ambiguous basenames list choices).
@@ -234,6 +244,11 @@ Bare invocation in a pipe or CI prints `vecteur status`; the signed-in account i
   are selected. `/clear-files` removes pending selections. A retry of an admitted upload uses
   its frozen source handle and never rereads the local file.
 - An ask sent while a Run is working is kept as your draft; send it when the Run ends.
+- `/verify` starts the independent review Run on the Project's latest study: an agent that did not write it
+  recomputes its deciding numbers. It asks before spending (with the last review's time and cost when there is one),
+  then prints each deciding number as confirmed, differs (both figures) or not verified. Confirmed means a second,
+  independent computation agrees; it is not a clearance. After a Run that finished, while the study has a readable sheet
+  (whichever turn wrote it) that no review is of, one dim line offers it, once per session.
 - `/cancel` or double Esc requests cloud Run cancellation. Ctrl+D on an empty composer or
   `/quit` detaches; the cloud Run continues. Ctrl+C clears a nonempty composer.
 - After a terminal head Run, a save-new prompt offers absent artifact paths, including missing
@@ -268,7 +283,7 @@ Bare invocation in a pipe or CI prints `vecteur status`; the signed-in account i
   Unknown admission remains pending if authority or transport prevents reconciliation.
 - `Ctrl+O` and `/details [number]` print the full human tool block (changed files, excerpts and code summary).
 - `/web`, `/doctor` and `/help` expose details, browser access, diagnostics
-  and commands. Updates are manual; an incompatible origin supplies its required install command.
+  and commands. Updates install themselves (see Drafting, recovery and updates).
 
 Folder links are scoped by origin, authenticated account and canonical directory identity.
 An explicit parent link applies to descendants; a nearer link or unlink overrides it. Linking
@@ -380,7 +395,7 @@ One package, one session owner, two views; stage 1 has no daemon or second appli
 | `credentials.js`, `folders.js`, `store.js` | Existing login, account/folder metadata and atomic persistence |
 | `localfiles.js` | Grants, anchored reads/writes, exclusions/scan, local lock, admission/save journals and recovery |
 | `input.js`, `terminal.js` | Grapheme-aware composer, paste, signals and the single stdout writer |
-| `tui/view.js`, `blocks.js` | Rich layout and Run presentation; plain view uses the same session facts |
+| `tui/view.js`, `blocks.js` | Rich layout and Run presentation (Claude Code's look, captured cells in `tests/fixtures/claude-code`); plain view uses the same session facts |
 | `markdown.js`, `contract.js` | Generated parser/contracts; no runtime web or SDK import |
 | `download.js`, `diagnostics.js` | Verified downloader, Run export and shared read-only diagnostics |
 | `vendors.js` | Claude Code/Codex MCP setup and native-terminal handoff argv; no vendor credentials |
@@ -408,13 +423,34 @@ searches every command and `/shortcuts` lists editing, choice and Run-control ke
 saves plain/screen-reader display, reduced motion and update preferences separately from tokens.
 
 `/update check` (or `vecteur update --check`) identifies the actual launcher, Node, PATH mismatch
-and origin's required version. Default installation asks first. Opted-in automatic upgrades defer
-while a Run, login or unresolved submission is active. Only a user-owned npm symlink launcher with
+and origin's required version. Updates are automatic, as Claude Code's and Codex's are, and never ask:
+
+- A start at a terminal (bare `vecteur`, `vecteur -p`, `vecteur tabs`, the cloud terminal) checks the origin's
+  release in a detached process, at most every four hours, and never waits for it. A newer release is installed
+  for the next start; the cloud terminal's footer then says `Updated to X · restart to use it`, dim.
+- A command the origin refuses as too old (`client_outdated`) says `Updating Vecteur…`, installs the origin's
+  release and runs again with the same arguments, folder, terminal and exit code, once: refused again, it prints
+  the refusal and the one command that updates this installation. A Run the origin admitted is never sent twice:
+  a refusal that names an admitted Run, and a wire this CLI cannot read, are fixed for the next start (reads run
+  again at once). This happens only for a person at a terminal: under `CI`, with the output piped, as root or
+  under `sudo`, the refusal is printed at once and nothing is installed. A registry that does not answer within
+  5 s (30 s per npm step) ends the update with the refusal and the command. The MCP server cannot start again
+  mid-protocol: it installs in the background and its error says to restart the Vecteur MCP, or, for an
+  installation the CLI may not replace, names the command to run.
+- An installation the CLI may not replace (below) is never failed and never nagged: once a day, one dim footer
+  line names the command that updates it (`npm install --global @vecteur/cli@X`, with `sudo` or `--prefix` when
+  that installation needs them).
+- Off: `--no-auto-update` on any command, `VECTEUR_NO_AUTO_UPDATE=1`, or `/config` → updates → Off (or "tell
+  me" for the line without the install). `vecteur update` still updates on request. Scripts (no terminal, `CI`
+  set), `doctor` and `mcp` never check in the background, and a script's refused command never installs.
+
+Every automatic install is the `vecteur update` install: only a user-owned npm symlink launcher with
 verified release integrity and npm provenance qualifies. Existing module trees stay intact; the
-launcher switches to a separately installed npm generation. Recovery instructions name the retained
-previous target. Windows wrappers, custom Node loaders, direct source scripts and packages without
-provenance receive a refusal and exact manual guidance. No elevation, shell setup edits or automatic
-old-generation deletion occurs. Scripts, JSON, MCP, help and version never install an update.
+launcher switches atomically to a separately installed npm generation, so a failed or killed update
+leaves the running installation as it was (a killed updater's lock and staging are cleared by the
+next update on this host). Recovery instructions name the retained previous target. Windows wrappers,
+custom Node loaders, direct source scripts and packages without provenance receive the manual line. No
+elevation or shell setup edits occur; generations neither current nor previous are removed after three days.
 
 For an **unpublished preview**, use its exact installed path with `--offline`, or pass `--origin`
 for the matching ready acceptance backend. Installing a global release does not update an absolute

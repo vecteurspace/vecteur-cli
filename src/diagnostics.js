@@ -20,7 +20,7 @@ export async function diagnose({ env = process.env, origin, client, offline = fa
     `Credentials: ${file}`, `Folder registry: ${folderFile}`,
     `Store locks: credentials=${existsSync(file + ".lock") ? "present" : "absent"}, folders=${existsSync(folderFile + ".lock") ? "present" : "absent"}`,
   ];
-  const { installation, installationText } = await import("./update.js");
+  const { autoMode, installation, installationText, manualCommand } = await import("./update.js");
   lines.push(installationText(installation({ env })));
   let ok = true;
   if (offline) lines.push("Offline: network and update checks disabled.");
@@ -34,6 +34,10 @@ export async function diagnose({ env = process.env, origin, client, offline = fa
     catch (error) { ok = false; lines.push(`Login: ${error.code ?? "unavailable"}: ${error.message}`); }
   } else lines.push("Login: not signed in; vecteur or vecteur login");
   lines.push("Device pairing, grants, companion and desktop permissions: unavailable in stage 1.");
-  lines.push("Updates: /update check or vecteur update --check identifies this exact installation; /settings controls automatic installation.");
+  const info = installation({ env }), mode = autoMode({ env, info, origin });
+  lines.push(`Updates: automatic ${mode === "auto" ? "(verified, in the background, for the next start)" : mode === "ask" ? "check only (/config)" : "off (--no-auto-update, VECTEUR_NO_AUTO_UPDATE or /config)"}${mode === "auto" && info.reason ? `; this installation is updated by hand: ${manualCommand(info, "latest")}` : ""}. vecteur update --check names this exact installation.`);
+  const { ownStatusLine } = await import("./inside.js"), own = ownStatusLine(process.cwd(), env);
+  lines.push(`Inside Claude Code: /vecteur:ask and /vecteur:link for each session vecteur opens; status line ${own
+    ? `yours (${own}), kept: Vecteur adds none` : "Vecteur's (vecteur statusline), for that session only"}. Nothing is written to its settings.`);
   return { ok, text: terminalText(lines.join("\n")) };
 }

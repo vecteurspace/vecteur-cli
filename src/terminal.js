@@ -5,38 +5,31 @@ import { terminalText as safe, humanRunSections } from "./format.js";
 import { blockText } from "./blocks.js";
 import { preferences } from "./preferences.js";
 import { openBrowser } from "./browser.js";
+import { UPDATE_FIXES, autoUpdateNote, updateInTerminal } from "./update.js";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { stripVTControlCharacters } from "node:util";
-import stringWidth from "string-width";
 
-const measure = value => /^[\x20-\x7e]*$/.test(value) ? value.length : stringWidth(value);
-
+const CONFIRM_MS = 2_500;
 /**
  * The only stdout writer. It never clears the screen/scrollback or enters alternate screen.
- * Rich mode parks the cursor (hidden) at column 1 of the first live row: everything from there
- * down is the live region, so one erase-below removes exactly it, even after the terminal has
- * reflowed it on resize. A cursor-position report places that row; blank rows between the
- * transcript and the bottom-anchored composer are cursor movement, never printed history.
+ * The live region follows the transcript directly, as Claude Code's does: everything from its
+ * first row down is live, so one erase-below from there removes exactly it. A frame with a
+ * `cursor` leaves the terminal's own cursor visible in the input and remembers how far below
+ * the first live row it parked it; a frame without one parks the cursor (hidden) at column 1 of
+ * the first live row. Frames wait for the answer to a position query (or 300 ms), which also
+ * moves the live region off a line another program left unfinished.
  */
 export class TerminalWriter {
   constructor(stdout, plain) {
     this.stdout = stdout; this.plain = plain; this.drawn = false; this.frame = null;
-    this.row = null; this.awaiting = 0; this.since = 0;
+    this.awaiting = 0; this.appended = false; this.parked = 0;
   }
   erase() {
     if (!this.drawn) return "";
-    this.drawn = false;
-    return "\r\x1b[J";
+    const up = this.parked; this.drawn = false; this.parked = 0;
+    return up < 0 ? "\r\x1b[J" : `\x1b[?25l${up ? `\x1b[${up}A` : ""}\r\x1b[J`;
   }
   clearLive() { this.frame = null; const bytes = this.erase(); if (bytes) this.stdout.write(bytes); }
-  // Display rows the terminal used for appended text; rich lines are narrower than the window.
-  advance(text) {
-    const columns = Math.max(1, this.stdout.columns ?? 80);
-    const rows = text.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(measure(stripVTControlCharacters(line)) / columns)), 0);
-    if (this.awaiting) this.since += rows;
-    else if (this.row) this.row = Math.min(this.stdout.rows ?? 24, this.row + rows);
-  }
   progress(view) {
     const subject = view.run?.subject?.id;
     if (subject !== this.subject) { this.subject = subject; this.lastProgress = null; }
@@ -49,7 +42,7 @@ export class TerminalWriter {
   append(text, frame = null) {
     const body = text.replace(/\n+$/, "");
     let bytes = `${this.erase()}${body}\n`;
-    if (!this.plain) this.advance(body);
+    if (this.awaiting) this.appended = true;
     if (frame) { this.frame = frame; bytes += this.render(); }
     this.stdout.write(bytes);
   }
@@ -63,38 +56,36 @@ export class TerminalWriter {
   render() {
     if (this.plain || !this.frame || this.awaiting) return "";
     const rows = this.stdout.rows ?? 24;
-    const lines = [...this.frame.top, ...this.frame.bottom].slice(-Math.max(1, rows - 1));
-    const gap = this.row ? Math.max(0, rows - this.row + 1 - lines.length) : 0;
-    const at = Math.max(0, lines.length - this.frame.bottom.length);
-    const body = [...lines.slice(0, at), ...Array(gap).fill(""), ...lines.slice(at)];
-    const up = body.length - 1;
-    if (this.row) this.row = Math.max(1, Math.min(this.row, rows - body.length + 1));
+    const body = [...this.frame.top, ...this.frame.bottom].slice(-Math.max(1, rows - 1));
     const erase = this.erase(); this.drawn = true;
-    return `${erase}${body.join("\n")}${up ? `\x1b[${up}A` : ""}\r`;
+    // The cursor row counts from the end: the bottom rows end the body, whatever the top lost to the height.
+    const cursor = this.frame.cursor, row = cursor ? body.length - this.frame.bottom.length + cursor.row : -1;
+    if (row < 0 || row >= body.length) {
+      const up = body.length - 1; this.parked = -1;
+      return `${erase}${body.join("\n")}${up ? `\x1b[${up}A` : ""}\r`;
+    }
+    const up = body.length - 1 - row; this.parked = row;
+    return `${erase}${body.join("\n")}${up ? `\x1b[${up}A` : ""}\r${cursor.column ? `\x1b[${cursor.column}C` : ""}\x1b[?25h`;
   }
-  /** Ask the terminal where the live region starts; frames wait for the answer (or 300 ms). */
+  /** Ask the terminal where the cursor is; frames wait for the answer (or 300 ms). */
   locate(query = "") {
     if (this.plain) return;
-    this.awaiting++; this.since = 0;
+    this.awaiting++; this.appended = false;
     this.stdout.write(`${query}\x1b[6n`);
     clearTimeout(this.locateTimer);
-    this.locateTimer = setTimeout(() => { this.awaiting = 0; this.row = null; this.onLocated?.(); }, 300);
+    this.locateTimer = setTimeout(() => { this.awaiting = 0; this.onLocated?.(); }, 300);
   }
   located(row, column) {
     if (!this.awaiting || --this.awaiting) return;
     clearTimeout(this.locateTimer);
-    const rows = this.stdout.rows ?? 24;
-    let bytes = "";
     // Another program left the cursor mid-line: start the live region on the next row.
-    if (column > 1 && !this.since) { bytes = "\r\n"; row++; }
-    this.row = Math.max(1, Math.min(rows, row + this.since));
-    if (bytes) this.stdout.write(bytes);
+    if (column > 1 && !this.appended) this.stdout.write("\r\n");
     this.onLocated?.();
   }
   resized(plain) {
     // Reflow moved the old frame but not the parked cursor: erase below it, then re-locate.
-    const bytes = this.drawn ? "\r\x1b[J" : "";
-    this.drawn = false; this.frame = null; this.row = null; this.plain = plain;
+    const bytes = this.erase();
+    this.frame = null; this.plain = plain;
     if (bytes) this.stdout.write(bytes);
   }
   close() { clearTimeout(this.locateTimer); this.awaiting = 0; }
@@ -114,9 +105,11 @@ export async function startTerminal(options = {}, { stdin = process.stdin, stdou
     stdout.write(pasteMode ? "\x1b[?2004h" : "\x1b[?2004l");
   };
   const color = !options.noColor && env.NO_COLOR === undefined;
-  // Colour roles start palette-relative; a terminal that reports its own colours gets exact blends.
-  let theme = color; const reported = {};
   const layout = await import("./tui/view.js");
+  // Claude Code's colours, in truecolor where the terminal says it has it; a reported light background adapts them.
+  const truecolor = ["truecolor", "24bit"].includes(env.COLORTERM);
+  const initialTheme = color ? layout.claudeTheme({ truecolor }) : false;
+  let theme = initialTheme; const reported = {};
   const isPlain = () => !rich || ((stdout.columns ?? 80) < 40 || (stdout.rows ?? 24) < 8);
   const writer = new TerminalWriter(stdout, isPlain());
   const session = new Session({ ...options, env });
@@ -126,7 +119,11 @@ export async function startTerminal(options = {}, { stdin = process.stdin, stdou
   const { version } = pkg, channel = pkg.vecteur?.channel;
   let suppressed = false, activePrompt = null, selected = 0, paletteSelected = 0, paletteDismissed = false;
   let lastPlainStatus = "", lastPlainIdentity = "", plainDraft = "", frameTimer, clockTimer, cancelAt = 0, cancelRun, exitAt = 0;
-  let snapshot = null, localPicker = null, loginAction = 0, updateChecked = false, tick = 0;
+  let snapshot = null, localPicker = null, loginAction = 0, tick = 0, echoed = false, cancelKey = "Esc", confirmTimer;
+  // The footer's dim update line (src/update.js), read now and every 10 s; only a start through the door has one.
+  let updateNote = null, updateTried = false, noteTimer;
+  // The key that asked to stop the open Run, while its confirmation stands (2.5 s, as before the Claude Code look).
+  const stopConfirm = () => cancelAt && session.run?.open && session.run.run_id === cancelRun && Date.now() - cancelAt < CONFIRM_MS ? cancelKey : null;
   // While a vendor owns the TTY (handoff) Vecteur writes nothing: frames, clocks, streamed
   // blocks and messages wait, and are flushed once when the vendor exits.
   let vendorOwnsTerminal = false, resizedDuringHandoff = false; const heldMessages = [];
@@ -151,8 +148,10 @@ export async function startTerminal(options = {}, { stdin = process.stdin, stdou
     return prompt.options.filter(item => item.label.toLowerCase().includes(input.text.toLowerCase()));
   };
   const frameView = () => ({ ...session.view(), version, channel, header: headerLive, directory: directory(),
-    focus: localPicker ?? session.prompt, choices: choices(), selected,
-    palette: palette(), paletteSelected, loginAction });
+    focus: localPicker ?? session.prompt, choices: choices(), selected, depth: session.depth,
+    // Claude Code labels the input's top rule while it holds a recalled entry, and drops the label once it is edited.
+    history: historyIndex < history.length && input.text === history[historyIndex] ? { index: history.length - historyIndex, total: history.length } : null,
+    palette: palette(), paletteSelected, loginAction, stopConfirm: stopConfirm(), updateNote });
   const live = () => layout.richLayout(frameView(), input.text, input.cursor,
     { columns: stdout.columns ?? 80, rows: stdout.rows ?? 24, color: theme, tick: prefs.reducedMotion ? null : tick });
   const draw = () => {
@@ -179,22 +178,27 @@ export async function startTerminal(options = {}, { stdin = process.stdin, stdou
   };
   writer.onLocated = () => {
     input.expectReports = false;
-    if (theme && reported.fg && reported.bg && theme === color) {
-      theme = layout.paletteTheme(reported, ["truecolor", "24bit"].includes(env.COLORTERM));
-    }
+    if (theme && reported.bg && theme === initialTheme) theme = layout.reportedTheme(reported, truecolor);
     draw();
   };
   const locate = (query = "") => { if (!writer.plain) { input.expectReports ||= !!query; writer.locate(query); } };
   const schedule = () => { if (!frameTimer && !vendorOwnsTerminal) frameTimer = setTimeout(() => { frameTimer = null; draw(); }, 40); };
   const printPlainPrompt = prompt => writer.append(safe(`${prompt.card ?? prompt.title}\n${prompt.options.map((row, i) => `${i + 1}. ${row.label}`).join("\n")}\nEnter a choice; Esc returns to your draft.`));
-  const maybeUpdate = () => {
-    if (updateChecked || session.closed || session.offline || session.busy || session.prompt || session.loginChallenge || session.run?.open || session.registry?.state().pendingRun || session.registry?.state().pendingCreate || !session.release) return;
-    updateChecked = true;
-    void import("./update.js").then(({ interactiveUpdate }) => interactiveUpdate(session, { automatic: true })).catch(error => session.report(error));
+  const noteUpdate = () => {
+    if (!options.launch || updateNote || session.closed) return;
+    updateNote = autoUpdateNote({ env, entry: options.launch.entry, root: options.launch.root }); if (updateNote) draw();
   };
+  // An error a newer release fixes: update and start this command again, at most once (src/update.js); else the usual report.
+  const report = session.report.bind(session);
+  session.report = error => {
+    if (updateTried || !options.launch || !UPDATE_FIXES.has(error?.code)) { report(error); return; }
+    updateTried = true;
+    void updateInTerminal(session, error, options.launch).then(handled => { if (!handled) report(error); }, () => report(error));
+  };
+  // Rich mode commits the transcript's items (reads and searches folded into groups); plain mode one line per call.
   const commitBlocks = (runId, blocks) => {
     if (streamed.run !== runId) { streamed.run = runId; streamed.keys = new Set(); }
-    for (const block of blocks) {
+    for (const block of writer.plain ? blocks.filter(block => block.kind !== "note") : layout.displayItems(blocks)) {
       if (!block.committed || block.kind === "terminal" || streamed.keys.has(block.key)) continue;
       print(writer.plain ? blockText(block) : layout.richMessage({ kind: "block", block }, stdout.columns ?? 80, theme));
       streamed.keys.add(block.key);
@@ -203,7 +207,7 @@ export async function startTerminal(options = {}, { stdin = process.stdin, stdou
   session.on("change", view => {
     if (vendorOwnsTerminal) return;
     const ticking = !writer.plain && !view.offline && session.run?.open;
-    if (ticking && !clockTimer) clockTimer = setInterval(() => { tick++; draw(); }, prefs.reducedMotion ? 1000 : 200);
+    if (ticking && !clockTimer) clockTimer = setInterval(() => { tick++; draw(); }, prefs.reducedMotion ? 1000 : 120);
     if (!ticking) { clearInterval(clockTimer); clockTimer = null; }
     const run = session.run;
     if (run?.open && Array.isArray(run.events)) commitBlocks(run.run_id, view.run.blocks);
@@ -236,7 +240,7 @@ export async function startTerminal(options = {}, { stdin = process.stdin, stdou
     if (writer.plain && view.status !== lastPlainStatus) {
       writer.append(safe(view.status)); lastPlainStatus = view.status; plainDraft = "";
     }
-    schedule(); queueMicrotask(maybeUpdate);
+    schedule();
   });
   session.on("preferences", value => {
     prefs = value; rich = stdout.isTTY === true && !options.plain && !prefs.plain && env.TERM !== "dumb";
@@ -248,9 +252,11 @@ export async function startTerminal(options = {}, { stdin = process.stdin, stdou
     // Flush the terminal prefix too: unmatched calls close only in the final direct record.
     if (message.kind === "answer" && message.sections?.blocks) commitBlocks(message.runId, message.sections.blocks);
     const shownKeys = new Set(message.runId === streamed.run ? streamed.keys : []);
+    // A command's output follows its echo directly, under the elbow, as in Claude Code.
     const text = writer.plain ? message.kind === "answer" && message.sections
       ? safe(humanRunSections(message.sections, { shownKeys })) : safe(message.text)
-      : layout.richMessage(message, stdout.columns ?? 80, theme, { shownKeys });
+      : layout.richMessage(message, stdout.columns ?? 80, theme, { shownKeys, attached: echoed });
+    echoed = false;
     print(text, ["user", "answer", "turn-footer"].includes(message.kind));
     plainDraft = "";
   });
@@ -302,6 +308,8 @@ export async function startTerminal(options = {}, { stdin = process.stdin, stdou
     history.push(text); if (history.length > 50) history.shift(); historyIndex = history.length;
     if (writer.plain) stdout.write("\n");
     if (text.startsWith("/")) {
+      // The command is echoed into the transcript as Claude Code echoes it; its output follows under the elbow.
+      if (!writer.plain) { print(layout.richMessage({ kind: "user", text }, stdout.columns ?? 80, theme)); echoed = true; }
       syncInput(session.draft);
       if (text === "/clear") input.checkpoint();
     }
@@ -362,21 +370,28 @@ export async function startTerminal(options = {}, { stdin = process.stdin, stdou
     }
     const row = palette()[paletteSelected]; if (row) { syncInput(`/${row.name}${row.argument ? " " : ""}`); draw(); }
   });
-  const cancel = () => {
+  const cancel = (key = "Esc") => {
     if (session.prompt) { session.cancelPrompt(); return; }
     if (localPicker) { restoreLocal(); return; }
     if (session.loginController && session.busy) { session.workOffline(); focusChanged(); return; }
     if (palette().length) { paletteDismissed = true; focusChanged(); draw(); return; }
     if (!session.run?.open) { session.status = "Draft kept · Ctrl+D exits"; session.change(); return; }
-    if (cancelRun === session.run.run_id && Date.now() - cancelAt < 2_500) {
-      cancelAt = 0; void session.cancel().catch(error => session.report(error));
-    } else { cancelRun = session.run.run_id; cancelAt = Date.now(); session.status = "Press Esc again to cancel this Run; completed work stays"; session.change(); }
+    // A Run stops on a second press within 2.5 s: the first only asks, in the footer, so an accidental Esc costs nothing.
+    clearTimeout(confirmTimer);
+    if (stopConfirm()) {
+      cancelAt = 0; draw();
+      void session.cancel().catch(error => session.report(error));
+      return;
+    }
+    cancelRun = session.run.run_id; cancelAt = Date.now(); cancelKey = key;
+    if (writer.plain) { session.status = `Press ${key} again to stop this run; completed work stays`; session.change(); }
+    confirmTimer = setTimeout(draw, CONFIRM_MS); draw();
   };
-  input.on("cancel", cancel);
+  input.on("cancel", () => cancel());
   input.on("interrupt", () => {
     if (session.prompt || localPicker || session.loginChallenge) { cancel(); return; }
     if (input.text) { input.replace(0, input.text.length); session.status = "Draft cleared · Ctrl+_ restores"; session.change(); }
-    else if (session.run?.open) cancel();
+    else if (session.run?.open) cancel("Ctrl+C");
     else if (Date.now() - exitAt < 2_000) session.close();
     else { exitAt = Date.now(); session.status = "Press Ctrl+C again to exit; draft saved"; session.change(); }
   });
@@ -437,9 +452,10 @@ export async function startTerminal(options = {}, { stdin = process.stdin, stdou
   draw();
   // `vecteur "<prompt>"` arrives as the draft (Enter sends it); nobody logged in starts at the browser sign-in (A5 F9a).
   void session.initialize(options.signIn ? { login: true } : {}).then(() => { if (!input.text) syncInput(options.prompt ?? session.draft); draw(); }).catch(error => session.report(error));
+  noteUpdate(); noteTimer = setInterval(noteUpdate, 10_000);
   try { await done; }
   finally {
-    clearTimeout(frameTimer); clearInterval(clockTimer); input.close(); stdin.off("data", onData); stdout.off("resize", onResize);
+    clearTimeout(frameTimer); clearTimeout(confirmTimer); clearInterval(clockTimer); clearInterval(noteTimer); input.close(); stdin.off("data", onData); stdout.off("resize", onResize);
     process.off("SIGTERM", onSignal); process.off("SIGHUP", onSignal); process.off("SIGINT", onSignal);
     writer.clearLive(); writer.close(); commitHeader(); showCursor(true); process.off("exit", restoreCursor);
     if (pasteMode) stdout.write("\x1b[?2004l");

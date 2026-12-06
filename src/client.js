@@ -32,7 +32,7 @@ const MAX_EVENTS = 10_000;
 /** Refusals that are final for a submission (nothing was admitted, nothing will be) and carry the owner's sentence. */
 const pullAgain = project => `Pull the current study with vecteur study pull ${project} --into ./study-latest, then carry your change into that fresh directory.`;
 
-export const OWNER_WORDED = Object.freeze(["not_supported", "project_read_only"]);
+export const OWNER_WORDED = Object.freeze(["not_supported", "project_read_only", "push_unavailable"]);
 const CAS_REF_SHAPE = /^sha256:([0-9a-f]{64})$/;
 
 export const isRequestKey = value => typeof value === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(value);
@@ -297,8 +297,10 @@ export async function parseSse(response, runId, onEvent = null, startSeq = FIRST
   }
 }
 
-/** A history row as the newest-run overlay: the record, its acceptance time, its ask, and `review` when it is a recomputation. */
-const newestRow = row => ({ ...row.response, accepted_at: row.accepted_at, ask: row.request.ask, ...(row.request.review ? { review: true } : {}) });
+/** A history row as the newest-run overlay: the record, its acceptance time, its ask, `review` when it is a recomputation,
+ *  and the depth it ran at when the record names one. */
+const newestRow = row => ({ ...row.response, accepted_at: row.accepted_at, ask: row.request.ask, ...(row.request.review ? { review: true } : {}),
+  ...(["quick", "deep"].includes(row.request.depth) ? { depth: row.request.depth } : {}) });
 
 export class VecteurClient {
   constructor(config = configuration(), fetchImpl = fetch) {
@@ -451,7 +453,8 @@ export class VecteurClient {
             if (candidate === "pat_ancestry_inactive") {
               ownerMessage = "seat or Organization is inactive; next: contact your Organization owner or Vecteur support";
             }
-            // The owner's own sentence for a door this product no longer has and for a read-only (v5) Project.
+            // The owner's own sentence for a door this product no longer has, for a read-only (v5) Project and for a push
+            // to a Project whose turns carry no engine to check it with.
             if (OWNER_WORDED.includes(candidate) && typeof error.message === "string" && error.message.length > 0
                 && error.message.length <= 512 && !/[\r\n\0]/.test(error.message)) {
               ownerMessage = error.message;
@@ -577,6 +580,23 @@ export class VecteurClient {
     const value = await this.#json("GET", `/api/projects/${encodeURIComponent(projectId)}`, { signal });
     if (!validateProject(value) || value.id !== projectId) {
       throw new CliError("project_invalid", "Server returned malformed project data");
+    }
+    return value;
+  }
+
+  /** The choices card of one completed Run (Journal D-344, `GET|POST /api/projects/{p}/runs/{r}/choices`, runner schema
+   * vecteur.choices.v1): `status` is `running` until the card ends; POST asks for it. An origin without the route answers
+   * `route_not_found`, one with it off `choices_off`: the caller says so, this method only reads. */
+  async choices(projectId, runId, { start = false, signal } = {}) {
+    const value = await this.#json(start ? "POST" : "GET",
+      `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/choices`, { signal });
+    if (start) return value;                                   // the acknowledgement; the card is read with GET
+    const text = v => typeof v === "string" && v.length <= 1000;
+    const card = value?.record;
+    if (!value || typeof value.status !== "string" || (card != null && !(card.schema === "vecteur.choices.v1" && Array.isArray(card.choices)
+        && card.choices.length <= 5 && card.choices.every(row => ["choice", "chosen", "alternative", "effect"].every(key => text(row?.[key]))
+          && ["reading", "convention", "input", "method", "design"].includes(row.kind))))) {
+      throw new CliError("choices_invalid", "Server returned a malformed choices card");
     }
     return value;
   }

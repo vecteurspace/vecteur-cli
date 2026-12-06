@@ -1,5 +1,6 @@
 import { STORAGE_GB } from "./contract.js";
 import { CliError } from "./errors.js";
+import { projectName } from "./statusline.js";
 
 /** Resolve only server-authorized objects. Ids take precedence over names. */
 export function resolveNamed(rows, value, kind) {
@@ -13,7 +14,8 @@ export function resolveNamed(rows, value, kind) {
     `${value} is not an authorized ${kind}; available: ${describe(rows)}`);
 }
 
-const describe = rows => rows.map(row => `${row.name} (${row.id})`).join(", ") || "none";
+/** A name is the origin's text (any member sets a Project's): printed through the status line's rule, never raw. */
+const describe = rows => rows.map(row => `${projectName(row.name, Infinity)} (${row.id})`).join(", ") || "none";
 
 export function resolveWorkspace(account, value) {
   const rows = account.workspaces;
@@ -39,7 +41,7 @@ export async function resolveRunProject(client, explicitId) {
  * Organization's (the server withholds that, D-325), so the line says so instead of reading as the Organization's. */
 export function humanProjects(value, role) {
   const rows = value.projects.map(project =>
-    `${project.id === value.selected_project_id ? "*" : " "} ${project.name} (${project.id}) ${project.role}`);
+    `${project.id === value.selected_project_id ? "*" : " "} ${projectName(project.name, Infinity)} (${project.id}) ${project.role}`);
   const allowance = value.active_projects;
   const allowanceLine = role === "READER"
     ? `Projects you read here: ${allowance.current} (a reader creates none)`
