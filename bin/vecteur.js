@@ -279,6 +279,8 @@ async function main() {
     process.stdout.write(`Took the team's project ${value.project_id} into ${value.directory}: ${value.files} files.\n`
       + value.left_out.map(row => `  left out: ${row.path} (${row.reason})\n`).join("")
       + (since ? `  since you last took it: ${since.changed.length} changed, ${since.deleted.length} deleted by the team\n` : "")
+      + (!value.system_state ? "" : value.system_state.path ? `  SYSTEM-STATE.md: the Project's system state as of turn ${value.system_state.as_of_turn}\n`
+        : `  SYSTEM-STATE.md not written: ${value.system_state.reason}\n`)
       + `next: cd ${value.directory}; then vecteur (your agent, or Vecteur's)\n`);
     return;
   }

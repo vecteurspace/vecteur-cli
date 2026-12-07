@@ -3,7 +3,8 @@
  *
  * `vecteur sync <project> [dir]` writes the Project's take-away (the runner composes it: runner/takeaway.py) into a new
  * or empty directory, after checking every member against the manifest it carries, and names what was deleted on the
- * cloud since this computer's last take of that Project. Nothing goes back: the push left in v8.2 (row 2e). What a
+ * cloud since this computer's last take of that Project. When the Project has a system state (v8.3 row 1e), its page
+ * `SYSTEM-STATE.md` comes beside the files, named in the marker as Vecteur's. Nothing goes back: the push left in v8.2 (row 2e). What a
  * folder may hold of the engineer's own (`excludedBy`, `kindOf`, the bounds) stays the one rule for reading a folder.
  */
 import { createHash } from "node:crypto";
@@ -14,6 +15,7 @@ import { CliError } from "./errors.js";
 import { readStore, writeStore } from "./store.js";
 import { credentialsPath } from "./credentials.js";
 import { scanNormalized } from "./exchange.js";
+import { SYSTEM_PAGE, systemPage } from "./state.js";
 
 export const OWN = ".vecteur";                       // the take-away's own folder: never the engineer's, never sent
 export const PUSH_MAX_BYTES = 16 * 1024 * 1024;      // the backend's material upload cap (fact b: 413 above it)
@@ -145,6 +147,7 @@ export async function pull(client, projectId, into, env = process.env) {
   const target = resolve(into);
   emptyTarget(target);                                                  // refused before a byte is fetched
   const { files, own, manifest } = checkTakeaway(await client.studyTakeaway(projectId), projectId);
+  const state = await systemPage(client, projectId);                     // read before a byte is written
   for (const [path, bytes] of [...Object.entries(files), ...Object.entries(own)]) writeNew(target, path, bytes);
   // A Project with a study not at its root (a second one) is a project of studies here as in the cloud: the engine's mark,
   // and the Project's name where the engine reads a project's title, unless the take carries its own layout file.
@@ -158,6 +161,17 @@ export async function pull(client, projectId, into, env = process.env) {
       written[`${WS}/layout.toml`] = sha256(bytes);
     }
   }
+  // The Project's system state as a page, Vecteur's (in `written`, never in the take's files); a file of the Project's
+  // that bears its name is kept as the Project wrote it.
+  let system;
+  if (state?.unread) system = { written: false, reason: state.unread };
+  else if (state && SYSTEM_PAGE in files) system = { written: false, reason: `the Project holds a file named ${SYSTEM_PAGE}; it is kept as the Project wrote it` };
+  else if (state) {
+    const bytes = Buffer.from(state.page, "utf8");
+    writeNew(target, SYSTEM_PAGE, bytes);
+    written[SYSTEM_PAGE] = sha256(bytes);
+    system = { path: join(target, SYSTEM_PAGE), as_of_turn: state.as_of_turn, run_id: state.run };
+  }
   const pulled = { schema: "vecteur.pulled/1", origin: client.config.origin, project_id: projectId, head: manifest.head,
     state_digest: manifest.state_digest, files: manifest.files, written };
   writeNew(target, `${OWN}/pulled.json`, Buffer.from(JSON.stringify(pulled, null, 1) + "\n"));
@@ -168,7 +182,7 @@ export async function pull(client, projectId, into, env = process.env) {
   writeStore(store, { ...(readStore(store) ?? {}), [key]: { head: manifest.head, state_digest: manifest.state_digest, files: manifest.files } });
   return { directory: target, project_id: projectId, head: manifest.head, state_digest: manifest.state_digest,
     files: Object.keys(files).length, bytes: Object.values(files).reduce((n, b) => n + b.length, 0),
-    left_out: manifest.left_out ?? [], since_last_pull: last ? { head: last.head, deleted, changed } : null };
+    left_out: manifest.left_out ?? [], since_last_pull: last ? { head: last.head, deleted, changed } : null, ...(system ? { system_state: system } : {}) };
 }
 
 // ---- what a folder of the engineer's holds ---------------------------------------------------------------------------

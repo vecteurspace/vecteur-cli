@@ -20,6 +20,8 @@ const PAYLOADS = {
   synthesis: p => typeof p.markdown === "string",
   artifact: p => text(p.path) && count(p.revision) && CAS_REF.test(p.cas_ref) && text(p.media_type) && count(p.bytes) && text(p.kind),
   study: p => CAS_REF.test(p.cas_ref),
+  // The Project's system state the runner built after this turn (v8.3 row 1c), by digest; the CLI reads it no further yet.
+  system: p => CAS_REF.test(p.cas_ref),
   review: p => CAS_REF.test(p.cas_ref) && text(p.verdict),
   terminal: p => (p.defect === undefined || TERMINAL_DEFECTS.includes(p.defect)) && (p.usage === null || object(p.usage)),
   // A message the engineer added to the running turn (v8.1 row 1i slice 3): `sent` with its words, then `joined` once

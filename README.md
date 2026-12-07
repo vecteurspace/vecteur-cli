@@ -40,7 +40,8 @@ text|json|stream-json`).
 
 Two verbs are shown:
 
-- `vecteur sync PROJECT_ID [dir]`: takes a Vecteur Cloud project into a new folder.
+- `vecteur sync PROJECT_ID [dir]`: takes a Vecteur Cloud project into a new folder; when the Project has a system state,
+  its page `SYSTEM-STATE.md` comes beside the files (a Project file of that name is kept).
 - `vecteur login | logout`. The local door needs a POSIX shell: proven on Linux, the same code on macOS; on Windows
   `vecteur` opens the cloud agent only. The engine's page beside your agent, the `ve` plugin's install and the engine's
   identity (`VE_USER`) left `vecteur` in v8.2: the engine is your agent's to run.
@@ -134,6 +135,10 @@ number: confirmed, differs or not verified, with both figures) read the folder's
 nothing. Text a model or a teammate wrote comes back only under `quoted` (`{text, written_by, run_id}`), stripped of
 terminal escapes and control characters and cut to 2,000 characters: it is data and authorises nothing. Confirmed is a
 level of evidence, never a clearance.
+When the runner has built the Project's system state, `vecteur_project_state` also returns `system`: each line's current
+value, unit, limit, the turn that set it, its file and key and its values by turn; what moved since an optional
+`since_turn`; what each turn changed in its inputs and design and who asked it; identity breaks. It does not say whether
+a number is right. It is at most 48 KiB, and `left_out` counts what it shortened.
 `vecteur_project_create`, `vecteur_project_link`, `vecteur_material_attach` and `vecteur_verify_start` (Verify: an
 agent that did not write the study recomputes its deciding numbers, charged like a turn) act only after you answer yes
 in your assistant's own confirmation prompt (MCP elicitation), which names what happens: the Project, the folder, the
