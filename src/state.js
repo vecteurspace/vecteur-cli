@@ -1,11 +1,9 @@
 /** Where a Project stands and what Verify read, for the user's own assistant (v8.2 row 2d, L1): the projection the MCP
  * tools `vecteur_project_state` and `vecteur_verify` share, and nothing else. It reads what the terminal reads (the
  * Project, its history page, the study record and review records by digest, `session.js` readRecord) and never the
- * take-away. Text a model or a member wrote reaches the assistant only under `quoted`, cut and stripped of terminal
- * escapes and control characters; numbers are never inside it. Fencing is no defence against prompt injection: the
+ * take-away (`study.js` reads it, with `newestStudy` from here). Text a model or a member wrote reaches the assistant
+ * only under `quoted`, cut and stripped of terminal escapes and control characters; numbers are never inside it. Fencing is no defence against prompt injection: the
  * boundary is that no tool reachable without the human mutates or spends (`mcp.js` confirm). */
-import { createHash } from "node:crypto";
-
 import { CliError } from "./errors.js";
 import { reviewAt, sheetOf } from "./verify.js";
 import { afterTurn, figure, sheetNumbers, verifyRule, verifySentence } from "./verify-rule.js";
@@ -51,140 +49,193 @@ export async function newestStudy(client, projectId, page, signal) {
   return { study: null, run: null };
 }
 
-// ---- the Project's system state (v8.3 row 1e; the record `vecteur.system.v1` of runner/system_state.py) ---------------
+// ---- the Project's System (v8.4 row 4d; `vecteur.system.v2`, built by sysstate and named by the Project's system head) --
+// The CLI reads the head (`GET /api/projects/{p}/system`, S1) and the record it names, by digest; it never re-renders a
+// text: the index and the part pages are sysstate's (`sysstate/texts.py`), with only the renderer's person tokens
+// replaced from the head's people (S7). Nothing here reaches a cloud turn (D-355 (5)).
 export const SYSTEM_PAGE = "SYSTEM-STATE.md";
-export const SYSTEM_MAX_BYTES = 48 * 1024;              // the projection's JSON, at most (the tool's description says it)
-const SYSTEM_RECORD_MAX_BYTES = 32 * 1024 * 1024;       // the record carries every number of every turn (corpus max 2.3 MB)
-const SYSTEM_PAGE_MAX_BYTES = 256 * 1024;               // the runner bounds the page at 8,000 tokens (32 KB)
+export const SYSTEM_PAGES = "system-state";                 // one `<part id>.md` per part the index names
+export const SYSTEM_MAX_BYTES = 48 * 1024;                  // the tool's `system`, at most (its description says it)
+const SYSTEM_RECORD_MAX_BYTES = 2 * 1024 * 1024;            // S7: a record is at most 2 MiB of canonical JSON
+const TEXT_MAX_BYTES = 2_000 * 4;                           // bar AL: a text is at most 2,000 tokens of ceil(UTF-8 bytes / 4)
+const NAME_MAX = 64;
+const PART_NAME_MAX = 200;                                   // characters of a part's name (sysstate's are a few words)
+const TURNS_MAX = 200;                                       // the newest turns listed with their times
+const PART_ID = /^[a-z0-9_-]{1,64}$/;                       // S7's ids (sysstate.record), safe as a file name
+const SHA_REF = /^sha256:[0-9a-f]{64}$/;
+const OFF = "system_state_off";                             // no System and no error (S1): the runner's switch off
+const FORMER = "a former member", UNNAMED = "a member";   // the web's words (run/system.ts `who`)
+export const SYSTEM_WORDS = {
+  rebuilding: "The System is being rebuilt; this is the record built before it.",
+  building: "The System is being built; ask again in a few seconds.",
+  none: "This Project has no System yet: a completed turn builds it.",
+  unavailable: "The System is unavailable or being rebuilt",
+};
 
-/** The newest system record a writer Run of `page` announced: `{run, record}`, `{run, unread}` (a sentence) when it is
- * there but cannot be read here, or null when no Run of the page announced one (the runner's switch off). */
-export async function newestSystem(client, projectId, page, signal) {
-  for (const row of page.runs) {
-    if (row.request.review) continue;
-    const event = row.response.events.findLast(item => item.kind === "system");
-    if (!event) continue;
-    const run = row.response.run_id;
-    let record;
-    try { record = await readRecord(client, projectId, event.payload.cas_ref, signal, SYSTEM_RECORD_MAX_BYTES); }
-    catch (error) {
-      if (error instanceof CliError || error instanceof SyntaxError) return { run, unread: `the system record could not be read (${error instanceof CliError ? error.code : "not JSON"})` };
-      throw error;
-    }
-    const known = record?.schema === "vecteur.system.v1" && Number.isInteger(record.as_of_turn)
-      && ["turns", "quantities", "findings", "identity_breaks", "unknown"].every(key => Array.isArray(record[key]));
-    return known ? { run, record } : { run, unread: "the record is not a system record this CLI reads" };
+/** Text sysstate wrote from the Project's files, as data: terminal escapes and controls other than line breaks and
+ * tabs removed, lines kept (a page is Markdown), never cut (S7 bounds it). */
+const quotedText = text => ({ text: String(text).replace(ESCAPES, "").replace(/[\r\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, " "),
+  written_by: "model", run_id: null });
+const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const isText = value => typeof value === "string";
+/** An ISO 8601 date, or a time with its offset: what the tool's `as_of` takes and what a record's times are. */
+export const ISO_TIME = /^\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d{1,9})?)?(?:Z|[+-]\d\d:\d\d))?$/;
+const isTime = value => isText(value) && ISO_TIME.test(value) && Number.isFinite(Date.parse(value));
+
+/** Why a record is not one this CLI reads (a sentence), or null. A v1 record or a malformed one fails closed. */
+function unreadable(record) {
+  if (record?.schema === "vecteur.system.v1") return "its record is of an earlier version";
+  if (!isObject(record) || record.schema !== "vecteur.system.v2") return "the record is not a system record this CLI reads";
+  const { parts, values, moments, texts } = record;
+  if (![parts, values, moments, record.files, record.unknown].every(Array.isArray) || !isObject(texts) || !isObject(texts.parts)) return "the record is malformed";
+  if (!parts.every(p => isObject(p) && PART_ID.test(p.id ?? "") && isText(p.name) && p.name.length <= PART_NAME_MAX)) return "the record's parts are malformed";
+  const ids = new Set(parts.map(p => p.id));
+  const bounded = page => isText(page) && page.length > 0 && Buffer.byteLength(page) <= TEXT_MAX_BYTES;
+  if (!bounded(texts.index) || !Object.entries(texts.parts).every(([id, page]) => ids.has(id) && bounded(page))) return "the record's texts are malformed or past their bound";
+  if (!moments.every(m => isObject(m) && isText(m.id) && (m.turn === undefined || Number.isSafeInteger(m.turn) && isTime(m.time)))) return "the record's moments are malformed";
+  if (!record.files.every(f => isObject(f) && isText(f.id) && Array.isArray(f.paths) && f.paths.every(isText))) return "the record's files are malformed";
+  if (!Array.isArray(record.tables) || !record.tables.every(t => isObject(t) && ids.has(t.part) && isText(t.place) && Array.isArray(t.header)
+      && t.header.every(isText) && Array.isArray(t.row_labels) && t.row_labels.every(isText) && Array.isArray(t.versions) && t.versions.every(x => isObject(x) && isTime(x.as_of) && isTime(x.learned)
+        && isText(x.moment) && Array.isArray(x.cells) && x.cells.length === t.row_labels.length
+        && x.cells.every(row => Array.isArray(row) && row.length === t.header.length - 1 && row.every(c => c === null || Number.isFinite(c)))))) {
+    return "the record's tables are malformed";
+  }
+  const version = e => isObject(e) && isTime(e.as_of) && isTime(e.learned) && isText(e.moment) && isText(e.place)
+    && typeof e.value === "number" && Number.isFinite(e.value);
+  if (!values.every(v => isObject(v) && isText(v.id) && ids.has(v.part) && isText(v.name) && isText(v.unit) && Array.isArray(v.statements)
+      && v.statements.length && v.statements.every(s => isObject(s) && Array.isArray(s.versions) && s.versions.length && s.versions.every(version)))) {
+    return "the record's values are malformed";
   }
   return null;
 }
 
-/** SYSTEM-STATE.md of the Project's newest system record, for `vecteur sync`: `{run, as_of_turn, page}`, `{unread}`, or
- * null when the Project has none. The page is optional: any failure to read it (the history refused to this role, a
- * socket, a malformed page) is `{unread}`, never the sync's failure. */
-export async function systemPage(client, projectId, signal) {
-  let found;
-  try { found = await newestSystem(client, projectId, await client.projectHistory(projectId, { limit: 25, signal }), signal); }
-  catch (error) { return { unread: `the system state could not be read (${error instanceof CliError ? error.code : error?.name || "error"})` }; }
-  if (!found || found.unread) return found && { unread: found.unread };
-  const page = found.record.page;
-  if (typeof page !== "string" || !page || Buffer.byteLength(page) > SYSTEM_PAGE_MAX_BYTES) return { unread: "the system record carries no page this CLI writes" };
-  return { run: found.run, as_of_turn: found.record.as_of_turn, page };
+/** The Project's System as the head names it: `{head, record}`; `{head}` while none is built; `{head, unread}` (a
+ * sentence) when it is there but cannot be read here; null when the origin serves no System (the runner's switch off).
+ * Refusals of the head read are `{unread}`; any other error is the caller's. */
+export async function readSystem(client, projectId, signal) {
+  let head;
+  try { head = await client.projectSystem(projectId, signal); }
+  catch (error) {
+    if (!(error instanceof CliError)) throw error;
+    return error.code === OFF ? null : { unread: `the head could not be read (${error.code})` };
+  }
+  if (!head.record) return { head };
+  let record;
+  try { record = await readRecord(client, projectId, head.record, signal, SYSTEM_RECORD_MAX_BYTES); }
+  catch (error) {
+    if (error instanceof CliError || error instanceof SyntaxError) return { head, unread: `the record could not be read (${error instanceof CliError ? error.code : "not JSON"})` };
+    throw error;
+  }
+  const why = unreadable(record);
+  return why ? { head, unread: why } : { head, record };
 }
 
-const KIND_ORDER = ["requirement", "result", "check", "input", "file"];
-const SENSES = ["<", "<=", ">", ">=", "="];
-const ISO_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
-export const SYSTEM_RULE = "Built by Vecteur's runner after a completed Run, by code, from the files of every turn, by exact keys only: a sheet row's id with its "
-  + "unit and design, a data file's key, a script's top-level name. Numbers come from files, never from an answer. A file larger than 512 KiB "
-  + "is never read, a script beyond the pass's word budget is not parsed, and a new file version past the build's budget of numbers or of bytes is not "
-  + "read; `does_not_know` names or counts the data files and scripts read in part or not at all. `moved` is a declared number whose value "
-  + "differs from the turn before, or from the last version read where a budget left the versions between unread; a turn's `files.not_read` "
-  + "counts its changed files whose change was not read. It reads no dependency between numbers (a script is read for its own numbers only) and does not say "
-  + "whether a number is right. `room` is how far the value stands inside its limit, in its unit (negative: beyond it).";
-const SYSTEM_OWNERS = "The record names no owner of a line; asked_by is the Project member whose ask made the turn, when that person is still a member.";
-const qref = id => `q${createHash("sha256").update(String(id)).digest("hex").slice(0, 10)}`;
-const numOrNull = value => number(value) ? value : null;
-const turnOf = value => Number.isSafeInteger(value) ? value : null;
-const ended = q => String(q.id).includes("~t");
-const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-
-/** The compact projection of a system record (`vecteur_project_state`'s `system`): every string a model or a member
- * wrote under `quoted`, numbers typed, deterministic, at most SYSTEM_MAX_BYTES of JSON: the lists shorten (the latest
- * turns and moves, the lines in their order kept) until it fits, and `left_out` counts what each list dropped. A line's
- * label is left out where it is its source's key; a move's label where its line is listed; a design is named once. */
-export function systemProjection(record, { runId, sinceTurn = null, runOfTurn = () => null, members = [] }) {
-  const said = (text, run = null) => quoted(text, "model", run);
-  const asker = new Map(members.map(item => [item.user_id, item.display_name || item.email]));
-  const quantities = new Map(record.quantities.map(q => [q.id, q]));
-  const kindRank = q => { const at = KIND_ORDER.indexOf(q.kind); return at < 0 ? KIND_ORDER.length : at; };
-  const kindOf = q => KIND_ORDER.includes(q.kind) ? q.kind : "other";
-  const lines = record.quantities.filter(q => q?.source && !ended(q) && Array.isArray(q.values) && q.values.length && number(q.values.at(-1).value))
-    .sort((a, b) => kindRank(a) - kindRank(b) || (a.source.file === "sheet.json" ? 0 : 1) - (b.source.file === "sheet.json" ? 0 : 1)
-      || (a.kind === "file" ? (b.values.length > 1) - (a.values.length > 1) : 0) || (a.order ?? Infinity) - (b.order ?? Infinity) || byId(a, b));
-  const designs = [...new Set(lines.map(q => q.design).filter(text => typeof text === "string" && text))];
-  const line = (q, keep) => {
-    const last = q.values.at(-1), run = runOfTurn(last.turn), out = { ref: qref(q.id), kind: kindOf(q) };
-    if (q.label && q.label !== q.source.key) out.label = said(q.label, run);
-    Object.assign(out, { value: last.value, unit: unitOf(q.unit ?? ""), set_at_turn: turnOf(last.turn), source: said(`${q.source.file}#${q.source.key}`) });
-    if (designs.includes(q.design)) out.design = designs.indexOf(q.design);
-    if (q.kind === "requirement") {
-      out.limit = number(last.limit) && SENSES.includes(last.sense) ? { sense: last.sense, value: last.limit } : null;
-      out.room = numOrNull(last.margin);
-      out.agent_verdict = ["meets", "fails"].includes(last.verdict) ? last.verdict : "not_assessed";
-    }
-    if (q.kind === "check" && typeof last.agrees === "boolean") out.agrees = last.agrees;
-    out.history = q.values.slice(-keep).map(item => [turnOf(item.turn), numOrNull(item.value)]);
-    if (q.values.length > keep) out.history_left_out = q.values.length - keep;
-    return out;
-  };
-  const after = item => sinceTurn === null || item.turn > sinceTurn;
-  const moved = record.findings.filter(item => item.kind === "moved" && after(item))
-    .map(item => ({ item, q: quantities.get(item.id) ?? { id: item.id, kind: "other", label: item.source?.key ?? "" } }))
-    .sort((a, b) => b.item.turn - a.item.turn || kindRank(a.q) - kindRank(b.q) || byId(a.q, b.q) || (a.item.field === "limit") - (b.item.field === "limit"));
-  const move = ({ item, q }, listed) => ({ turn: turnOf(item.turn), ref: qref(q.id), kind: kindOf(q),
-    ...(listed.has(qref(q.id)) ? {} : { label: said(q.label || item.source?.key || "", runOfTurn(item.turn)) }),
-    ...(item.field === "limit" ? { field: "limit" } : {}), from: numOrNull(item.from), to: numOrNull(item.to), unit: unitOf(item.unit ?? ""),
-    ...(item.design ? { across_design: true } : {}) });
-  const turns = record.turns.filter(after).map(item => ({ item, run: runOfTurn(item.turn) }));
-  const turn = ({ item, run }, inputs) => ({
-    turn: turnOf(item.turn), run_id: run, time: ISO_TIME.test(item.time ?? "") ? item.time : null,
-    asked_by: asker.has(item.author) ? quoted(asker.get(item.author), "member") : null,
-    ask: quotedOrNull(cut(item.ask, 200), "member", run), folder_known: item.known === true,
-    design: item.design ? { from: said(item.design.from ?? "", run), to: said(item.design.to ?? "", run) } : null,
-    inputs_changed: (item.inputs ?? []).slice(0, inputs).map(i => ({ ref: qref(i.id), label: said(i.label ?? "", run), from: numOrNull(i.from),
-      to: numOrNull(i.to), unit: unitOf(i.unit ?? ""), in_ask: i.in_ask === true })),
-    inputs_changed_count: (item.inputs ?? []).length,
-    results_moved: Number.isSafeInteger(item.moved) ? item.moved : 0,
-    files: item.files ? { new: item.files.new?.length ?? 0, changed: item.files.changed?.length ?? 0, removed: item.files.removed?.length ?? 0,
-      ...(Array.isArray(item.not_read) && item.not_read.length ? { not_read: item.not_read.length } : {}) } : null,
+/** A text with the renderer's own tokens replaced (S7): `{person:<id>}` by that person's name in the head's `people`,
+ * `{declared_by:<declaration id>}` by its declarer's; "a member" for one the head lists with no name, "a former member"
+ * for one it does not list (ARCH84 MINOR 8, as the web says it). One pass: a name
+ * that reads like a token stays that name. Nothing else changes: a quoted `{ person:` (sysstate writes source braces
+ * with a space) is not a token. */
+export function resolvePersons(page, head) {
+  const names = new Map((head?.people ?? []).map(p => [p.id, plain(p.name ?? "").trim().slice(0, NAME_MAX) || null]));
+  const declarers = new Map((head?.declarations ?? []).map(d => [d.id, d.by]));
+  return page.replace(/\{(person|declared_by):([^}]*)\}/g, (_, kind, id) => {
+    const person = kind === "person" ? id : declarers.get(id);
+    return names.has(person) ? names.get(person) || UNNAMED : FORMER;
   });
-  const breaks = record.identity_breaks.map(item => ({ turn: turnOf(item.turn), file: said(item.source.file), key: said(item.source.key),
-    was: { label: said(item.was?.label ?? ""), unit: unitOf(item.was?.unit ?? "") }, now: { label: said(item.now?.label ?? ""), unit: unitOf(item.now?.unit ?? "") } }));
-  const head = { run_id: runId, as_of_turn: record.as_of_turn, since_turn: sinceTurn, rule: SYSTEM_RULE, owners: SYSTEM_OWNERS };
-  const unknown = record.unknown.filter(text => typeof text === "string").map(text => said(text));
-  // Shorten until it fits: lines and the values kept per line first, then moves (latest kept), turns (latest kept), the
-  // inputs named per turn, the identity breaks and what the state does not know (the first kept): what moved since a
-  // turn gives way last. Designs are those the listed lines name, a prefix of `designs` (named in the lines' order). The last step
-  // keeps only the fixed head, so the bound always holds.
-  const steps = [[400, 24, 150, 60, 8, 12, 64], [300, 12, 150, 40, 6, 10, 48], [200, 8, 150, 30, 4, 8, 32], [150, 6, 150, 24, 3, 6, 24],
-    [100, 4, 150, 16, 2, 4, 16], [60, 3, 120, 12, 1, 3, 12], [40, 2, 80, 8, 1, 2, 8], [20, 1, 40, 4, 0, 1, 4], [10, 1, 20, 2, 0, 1, 2],
-    [0, 0, 0, 0, 0, 0, 0]];
-  let out;
-  for (const [nLines, nHistory, nMoved, nTurns, nInputs, nBreaks, nUnknown] of steps) {
-    const listed = lines.slice(0, nLines).map(q => line(q, nHistory));
-    const refs = new Set(listed.map(item => item.ref));
-    const nDesigns = Math.max(0, ...listed.map(item => (item.design ?? -1) + 1));
-    out = { ...head, designs: designs.slice(0, nDesigns).map(text => said(text)), lines: listed,
-      moved: moved.slice(0, nMoved).map(item => move(item, refs)),
-      turns: (nTurns ? turns.slice(-nTurns) : []).map(item => turn(item, nInputs)),
-      identity_breaks: breaks.slice(0, nBreaks),
-      does_not_know: unknown.slice(0, nUnknown),
-      left_out: { lines: Math.max(0, lines.length - nLines), moved: Math.max(0, moved.length - nMoved), turns: Math.max(0, turns.length - nTurns),
-        identity_breaks: Math.max(0, breaks.length - nBreaks),
-        does_not_know: Math.max(0, unknown.length - nUnknown), designs: designs.length - nDesigns } };
-    if (Buffer.byteLength(JSON.stringify(out)) <= SYSTEM_MAX_BYTES) break;
+}
+
+/** The three levels' files for `vecteur sync`: `{head, index, pages {part id: text}}` (persons resolved), or
+ * `{unread}`, or null when the origin serves no System. Never throws: a sync never fails on its System. */
+export async function systemPages(client, projectId, signal) {
+  let found;
+  try { found = await readSystem(client, projectId, signal); }
+  catch (error) { return { unread: `the System could not be read (${error?.name || "error"})` }; }
+  if (!found) return null;
+  if (found.unread) return { unread: `${SYSTEM_WORDS.unavailable}: ${found.unread}` };
+  if (!found.record) return { unread: found.head.rebuilding ? SYSTEM_WORDS.building : SYSTEM_WORDS.none };
+  const { head, record } = found;
+  return { head, index: resolvePersons(record.texts.index, head),
+    pages: Object.fromEntries(Object.entries(record.texts.parts).map(([id, page]) => [id, resolvePersons(page, head)])) };
+}
+
+/** A bare ISO date is that whole day (UTC); a time is itself. */
+export const asOfTime = value => Date.parse(/^\d{4}-\d\d-\d\d$/.test(value) ? `${value}T23:59:59.999Z` : value);
+
+/** `vecteur_project_state`'s `system`: the index (no `part`), a part's page (`part`), each turn with its time (`turns`,
+ * the newest TURNS_MAX), the values and table cells as they stood at `as_of` or when turn `as_of_turn` ended (now, when
+ * only `name` is given), and what moved after turn `since_turn` (from `moments[].turn`), at most SYSTEM_MAX_BYTES of JSON.
+ * As of a turn, a version of a turn stands when its turn is at most that turn, and a version of another moment (an
+ * import, a commit) when its time is at most that turn's. `name` (case-insensitive, a part of a value's name or place,
+ * or of a table's row or column label) narrows the lists before the bound, so a value the bound would leave out is
+ * reached by name. Texts
+ * are sysstate's, each one `quoted` value; names, places, files and labels are quoted; numbers are typed. */
+export function systemProjection(found, { part = null, asOf = null, asOfTurn = null, sinceTurn = null, name = null } = {}) {
+  const { head } = found;
+  const out = { record: head.record, as_of_run: head.as_of_run ?? null, rebuilding: head.rebuilding === true };
+  if (found.unread) return { ...out, state: "unavailable", sentence: `${SYSTEM_WORDS.unavailable}: ${found.unread}.` };
+  if (!found.record) return { ...out, state: head.rebuilding ? "building" : "none", sentence: head.rebuilding ? SYSTEM_WORDS.building : SYSTEM_WORDS.none };
+  const { record } = found;
+  Object.assign(out, { state: head.rebuilding ? "rebuilding" : "current", ...(head.rebuilding ? { sentence: SYSTEM_WORDS.rebuilding } : {}),
+    pages: Object.keys(record.texts.parts) });
+  const turnList = record.moments.filter(m => Number.isSafeInteger(m.turn)).map(m => ({ turn: m.turn, time: m.time })).sort((a, b) => a.turn - b.turn);
+  Object.assign(out, { turns: turnList.slice(-TURNS_MAX), turns_left_out: Math.max(0, turnList.length - TURNS_MAX) });
+  if (part === null) out.index = quotedText(resolvePersons(record.texts.index, head));
+  else {
+    const node = record.parts.find(p => p.id === part), page = record.texts.parts[part];
+    out.part = { id: part, name: node ? quotedText(node.name) : null, page: page ? quotedText(resolvePersons(page, head)) : null };
   }
-  return out;
+  const turns = new Map(record.moments.filter(m => Number.isSafeInteger(m.turn)).map(m => [m.id, m.turn]));
+  const files = new Map(record.files.filter(f => f.paths.length).map(f => [f.id, f.paths[0]]));
+  const ended = asOfTurn === null ? null : turnList.filter(x => x.turn <= asOfTurn).at(-1) ?? null;   // the newest turn up to `as_of_turn`
+  const at = asOfTurn !== null ? (ended ? Date.parse(ended.time) : -Infinity) : asOf === null ? Infinity : asOfTime(asOf);
+  const stood = x => asOfTurn !== null && turns.has(x.moment) ? turns.get(x.moment) <= asOfTurn : Date.parse(x.as_of) <= at;
+  const needle = name === null ? null : name.toLowerCase();
+  const named = (...texts) => needle === null || texts.some(t => String(t).toLowerCase().includes(needle));
+  const order = (a, b) => Date.parse(a.as_of) - Date.parse(b.as_of) || Date.parse(a.learned) - Date.parse(b.learned);
+  const fileOf = id => files.has(id) ? quotedText(files.get(id)) : null;
+  const item = (v, e, extra = {}) => ({ part: v.part, name: quotedText(v.name), unit: unitOf(v.unit),
+    value: e.value, ...extra,
+    since: e.as_of, turn: turns.get(e.moment) ?? null, file: fileOf(e.file), place: quotedText(e.place) });
+  // A value's statements are read as one chain: in v8.4 a value has one statement (one work); v8.5's team work may give it
+  // two, and then they are listed apart (backlog v8.5).
+  const values = record.values.filter(v => part === null || v.part === part).map(v => ({ v,
+    versions: v.statements.flatMap(s => s.versions).filter(stood).sort(order) }))
+    .filter(x => x.versions.length && named(x.v.name, ...x.versions.map(e => e.place)));
+  const listing = asOf !== null || asOfTurn !== null || name !== null;
+  const asOfList = !listing ? [] : values.map(({ v, versions }) => ({ v, e: versions.at(-1) }))
+    .sort((a, b) => order(b.e, a.e) || (a.v.name < b.v.name ? -1 : 1)).map(({ v, e }) => item(v, e));
+  // A table's cells as they stood: its newest version up to `at`; a cell's `since` and `turn` are the version from which
+  // it held that number unchanged (S7: a version is the whole table, added when any cell changes).
+  const cellList = !listing ? [] : record.tables.filter(t => part === null || t.part === part).flatMap(t => {
+    const versions = t.versions.filter(stood).sort(order);
+    const last = versions.at(-1);
+    if (!last) return [];
+    return t.row_labels.flatMap((label, i) => t.header.slice(1).map((column, j) => {
+      const value = last.cells[i]?.[j];
+      if (typeof value !== "number" || !named(label, column)) return null;
+      let from = versions.length - 1;
+      while (from > 0 && versions[from - 1].cells[i]?.[j] === value) from--;
+      return { part: t.part, table: quotedText(t.place), file: fileOf(last.file), row: quotedText(label), column: quotedText(column), value,
+        since: versions[from].as_of, turn: turns.get(versions[from].moment) ?? null };
+    })).filter(Boolean);
+  }).sort((a, b) => Date.parse(b.since) - Date.parse(a.since));
+  const movedList = sinceTurn === null ? [] : values.flatMap(({ v, versions }) => {
+    const first = versions.findIndex(e => (turns.get(e.moment) ?? -1) > sinceTurn);
+    if (first < 0) return [];
+    const before = versions[first - 1], to = versions.at(-1);
+    return [{ to: turns.get(to.moment) ?? -1, row: item(v, to, { from: before ? before.value : null }) }];
+  }).sort((a, b) => b.to - a.to || (a.row.name.text < b.row.name.text ? -1 : 1)).map(x => x.row);
+  // Shorten the lists (newest first kept) until the whole fits, and say how to narrow; the texts are bounded by S7 and
+  // never cut.
+  for (let keep = Math.max(asOfList.length, cellList.length, movedList.length); ; keep = keep > 8 ? Math.floor(keep * 0.7) : keep - 1) {
+    const left = Math.max(0, asOfList.length - keep) + Math.max(0, cellList.length - keep) + Math.max(0, movedList.length - keep);
+    if (listing) out.as_of = { at: asOfTurn !== null ? ended?.time ?? null : asOf, turn: asOfTurn, name, values: asOfList.slice(0, keep), left_out: Math.max(0, asOfList.length - keep),
+      cells: cellList.slice(0, keep), cells_left_out: Math.max(0, cellList.length - keep) };
+    if (sinceTurn !== null) out.moved = { since_turn: sinceTurn, values: movedList.slice(0, keep), left_out: Math.max(0, movedList.length - keep) };
+    if (left) out.narrow = `${left} left out to stay within 48 KiB: pass \`name\` (part of a value's name or place, or of a table's row or column label)${part === null ? " or `part`" : ""} to narrow.`;
+    else delete out.narrow;
+    if (keep <= 0 || Buffer.byteLength(JSON.stringify(out)) <= SYSTEM_MAX_BYTES) return out;
+  }
 }
 
 /** The reads both tools share: the Project (the origin's own tenancy refusal), its newest 25 Runs, the newest writer
@@ -230,7 +281,7 @@ const stateOf = (verify, id) => {
 
 /** `vecteur_project_state`: the Project, its last writer Run, the study as typed rows with their Verify state, and the
  * cost this month. */
-export async function projectState(client, projectId, { webUrl, signal, sinceTurn = null }) {
+export async function projectState(client, projectId, { webUrl, signal, sinceTurn = null, part = null, asOf = null, asOfTurn = null, name = null }) {
   const read = await readProject(client, projectId, signal);
   const { project, page, study } = read;
   const web = webUrl(project.id);
@@ -244,9 +295,9 @@ export async function projectState(client, projectId, { webUrl, signal, sinceTur
       coverage: value.coverage === "incomplete" ? "incomplete" : "complete" };
   } catch (error) { if (!(error instanceof CliError)) throw error; }
   const run = (turn) => runOfTurn(study, turn);
-  const found = await newestSystem(client, project.id, page, signal);
-  const system = !found ? undefined : found.unread ? { run_id: found.run, unread: found.unread }
-    : systemProjection(found.record, { runId: found.run, sinceTurn, runOfTurn: turn => study ? runOfTurn(study, turn) : null, members: project.members ?? [] });
+  const found = await readSystem(client, project.id, signal);
+  const system = !found ? undefined : found.head ? systemProjection(found, { part, asOf, asOfTurn, sinceTurn, name })
+    : { record: null, as_of_run: null, rebuilding: false, state: "unavailable", sentence: `${SYSTEM_WORDS.unavailable}: ${found.unread}.` };
   return {
     notice: QUOTED_NOTICE,
     project: { id: project.id, name: quoted(project.name, "member"), role: project.role, web_url: web },

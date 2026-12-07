@@ -2,7 +2,7 @@
   "files": {
     ".github/workflows/release.yml": {
       "mode": 420,
-      "sha256": "a14f43ee0a6c106e56583853916127a6f5e6cf59ef08eda3b96136fc63af7979"
+      "sha256": "e577fa8e70ec90de2344edd2ea9fac2a2adfd35529ce8b99480956aa604d5abc"
     },
     ".release/verify.py": {
       "mode": 420,
@@ -10,15 +10,15 @@
     },
     "README.md": {
       "mode": 420,
-      "sha256": "8f6951dd47ee765ba397edf6741a3a87b8e8411fcd4be1353ad0d4439634ac8c"
+      "sha256": "53b23193bb62c03ea68bbd472de95e06e84f961328204f263f85bdae54a93c0f"
     },
     "bin/vecteur.js": {
       "mode": 493,
-      "sha256": "724472cddf22a585442b85fc58d5aa5addd898b0b5f30c703e2e1a492af47e1b"
+      "sha256": "7f1c99e2776ca5f24fa9344d4363d7671425adff25089d00e68e3567b4a84d2b"
     },
     "package.json": {
       "mode": 420,
-      "sha256": "51978fb50d6a8d28210b43a65499e142d682547da8e0cd962584a844f4fc7f58"
+      "sha256": "40edee582e31d6ade0b3e4fb9f564d5dea64c00857c9492bb64df9ab3998066a"
     },
     "plugin/.claude-plugin/plugin.json": {
       "mode": 420,
@@ -54,7 +54,7 @@
     },
     "src/client.js": {
       "mode": 420,
-      "sha256": "40ef6bc23bf0c5ce05df590d3837158db65d60528f8a0761ae6a5021a1e31045"
+      "sha256": "e7425f9ba1ac81b3edc79b87604fb6350830ad80d4ec02989f3501b5681b0168"
     },
     "src/commands.js": {
       "mode": 420,
@@ -62,7 +62,7 @@
     },
     "src/contract.js": {
       "mode": 420,
-      "sha256": "7093681cdab50ec3dbe72e1d03629eb98775459373efd29a3a4e528303fcbb1f"
+      "sha256": "c12ef36c45d57fc863d7e254691fb910a5b64751e37add2a7f6271bfdf6207c5"
     },
     "src/credentials.js": {
       "mode": 420,
@@ -118,7 +118,7 @@
     },
     "src/mcp.js": {
       "mode": 420,
-      "sha256": "1e5048e07cb275268d2cc00c3543a3c80e3409448d4bfe6ce8b746613b4c6511"
+      "sha256": "0c901b6b0304b643e66c7b71a3b51e287e816e9f3156dc72eb459d0f5b13cf5e"
     },
     "src/observe.js": {
       "mode": 420,
@@ -142,7 +142,7 @@
     },
     "src/state.js": {
       "mode": 420,
-      "sha256": "36b9a670f62ee44c13b38a19e39afbd37789100bedfbdd6ae8c034beef4769d4"
+      "sha256": "d7deba26a3024f539806b3e28d374f1857b17f53c1acf23389125786806f60e8"
     },
     "src/status.js": {
       "mode": 420,
@@ -162,7 +162,7 @@
     },
     "src/study.js": {
       "mode": 420,
-      "sha256": "3fec608179e92d87558ec82a5c4f2b8fcbffbf7f09a1a54c44d31486a75bfa3d"
+      "sha256": "d173c977af653b3134d33a98579ce8d35a28e9f9d4599052b1e8be528a0a4811"
     },
     "src/tabs.js": {
       "mode": 420,
@@ -199,13 +199,13 @@
   },
   "release": {
     "cli": {
-      "contract_identity": "api-sha256:ef5bb6bdcaa9f0ce015853edd47cf63c1c2780409ce64a023cde8fa2e319314c;run-wire-sha256:e3971d37efd934e39682694be52fb6e5d5a38f5ed508aadcf71179b7ac0f13ea",
-      "integrity": "sha512-pZHBsXNXpUyvbZlRDK2Oq0L8CcZp76QN/pyYlN4hm0zyCDb3cuARl/4HAE/rD9GYUwoD/ReDyD6ntucfkjzOVg==",
+      "contract_identity": "api-sha256:592e16fc2f3d5bb63fc8ed9c93a52897bb28125ff96e68ab025fedba7bb896ed;run-wire-sha256:6cac7e6b6514f8b7851582e022574f20ea104da610e434787e5a30b23d335799",
+      "integrity": "sha512-AUU7cw14pZBE4bI+mmyAY2AjX/qHYz0MaxpuYE2jlQuyppov6c5ZAh5QbFYo7QexE3DJbomQIEnY1n+P4YMCvQ==",
       "package": "@vecteur/cli",
-      "version": "0.18.5"
+      "version": "0.18.7"
     },
     "schema": "release-cli.v1",
-    "tag": "v8.3.0"
+    "tag": "v8.4.0"
   },
   "tracked": [
     ".github/workflows/release.yml",

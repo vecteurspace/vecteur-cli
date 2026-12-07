@@ -680,6 +680,24 @@ export class VecteurClient {
     return this.#json("DELETE", "/api/credentials/self", { signal });
   }
 
+  /** The Project's system head (v8.4, CONTRACTS S1, `SystemHead`): the digest of its `vecteur.system.v2` record (null
+   * while none is built), `rebuilding`, and the people and declarations its texts' person tokens name. A runner with
+   * the System off answers `system_state_off`. */
+  async projectSystem(projectId, signal = undefined) {
+    const value = await this.#json("GET", `/api/projects/${encodeURIComponent(projectId)}/system`, { signal });
+    const id = item => typeof item === "string" && item.length > 0 && item.length <= 256;
+    if (!exactKeys(value, ["schema", "record", "declared", "set_by", "as_of_run", "set_at", "rebuilding", "people", "declarations"])
+        || value.schema !== "vecteur.system.head/1" || typeof value.rebuilding !== "boolean"
+        || !(value.record === null || /^sha256:[0-9a-f]{64}$/.test(value.record))
+        || !(value.as_of_run === null || id(value.as_of_run))
+        || !Array.isArray(value.people) || !value.people.every(item => exactKeys(item, ["id", "name"]) && id(item.id)
+          && (item.name === null || typeof item.name === "string"))
+        || !Array.isArray(value.declarations) || !value.declarations.every(item => item && id(item.id) && id(item.by))) {
+      throw new CliError("system_invalid", "Server returned a malformed system head");
+    }
+    return value;
+  }
+
   async customerCost(projectId, signal = undefined) {
     const query = new URLSearchParams({ scope: "project", scope_id: projectId, period: "utc_month" });
     const value = await this.#json("GET", `/api/customer-cost?${query}`, { signal });
@@ -834,7 +852,7 @@ export class VecteurClient {
         }
         material = { ...material, attachments };
       }
-      // A review (Verify) is the web's and /verify's body: its ask, the head as parent, nothing else (runs.py admit_act).
+      // A review (Verify) is the web's and /verify's body: its ask, the head as parent, nothing else.
       const body = review ? { ask, review: true, parent_state_hash: parent } : { ask, ...material, parent_state_hash: parent, ui_context: null,
         ...(depth === undefined ? {} : { depth }),
         ...(modelChoice === undefined ? {} : { model_choice: modelChoice }) };

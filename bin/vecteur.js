@@ -279,8 +279,12 @@ async function main() {
     process.stdout.write(`Took the team's project ${value.project_id} into ${value.directory}: ${value.files} files.\n`
       + value.left_out.map(row => `  left out: ${row.path} (${row.reason})\n`).join("")
       + (since ? `  since you last took it: ${since.changed.length} changed, ${since.deleted.length} deleted by the team\n` : "")
-      + (!value.system_state ? "" : value.system_state.path ? `  SYSTEM-STATE.md: the Project's system state as of turn ${value.system_state.as_of_turn}\n`
-        : `  SYSTEM-STATE.md not written: ${value.system_state.reason}\n`)
+      + (!value.system_state ? "" : value.system_state.path ? `  SYSTEM-STATE.md and ${value.system_state.pages} part page${value.system_state.pages === 1 ? "" : "s"} in system-state/: `
+        + `the Project's System, for your agent${value.system_state.rebuilding ? " (being rebuilt: this is the record built before it)" : ""}\n`
+        : `  System pages not written: ${value.system_state.reason}\n`)
+      + (!value.take_away ? "" : value.take_away.reason ? `  run note not written: ${value.take_away.reason}\n`
+        : value.take_away.written.map(path => `  ${path}: how to run the study on your computer\n`).join("")
+          + value.take_away.rewritten.map(path => `  ${path}: folders of Vecteur's machine made relative (the note lists them)\n`).join(""))
       + `next: cd ${value.directory}; then vecteur (your agent, or Vecteur's)\n`);
     return;
   }

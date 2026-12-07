@@ -3,8 +3,11 @@
  *
  * `vecteur sync <project> [dir]` writes the Project's take-away (the runner composes it: runner/takeaway.py) into a new
  * or empty directory, after checking every member against the manifest it carries, and names what was deleted on the
- * cloud since this computer's last take of that Project. When the Project has a system state (v8.3 row 1e), its page
- * `SYSTEM-STATE.md` comes beside the files, named in the marker as Vecteur's. Nothing goes back: the push left in v8.2 (row 2e). What a
+ * cloud since this computer's last take of that Project. When the Project has a System (v8.4 row 4d), its index
+ * `SYSTEM-STATE.md` and one `system-state/<part id>.md` per part page come beside the files, sysstate's texts byte for
+ * byte (persons named), named in the marker as Vecteur's. The newest study's run note comes too, as in the page's Project
+ * ZIP (V84-WORKSPACE slice 6a): its README and stand-ins (never over a Project file, named in the marker as Vecteur's) and
+ * its rewrite pairs, applied to the files they name. Nothing goes back: the push left in v8.2 (row 2e). What a
  * folder may hold of the engineer's own (`excludedBy`, `kindOf`, the bounds) stays the one rule for reading a folder.
  */
 import { createHash } from "node:crypto";
@@ -15,7 +18,7 @@ import { CliError } from "./errors.js";
 import { readStore, writeStore } from "./store.js";
 import { credentialsPath } from "./credentials.js";
 import { scanNormalized } from "./exchange.js";
-import { SYSTEM_PAGE, systemPage } from "./state.js";
+import { SYSTEM_PAGE, SYSTEM_PAGES, newestStudy, systemPages } from "./state.js";
 
 export const OWN = ".vecteur";                       // the take-away's own folder: never the engineer's, never sent
 export const PUSH_MAX_BYTES = 16 * 1024 * 1024;      // the backend's material upload cap (fact b: 413 above it)
@@ -34,6 +37,27 @@ const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const fail = (code, message) => { throw new CliError(code, message); };
 
 /** One digest of a folder's content (runner/takeaway.py state_digest): sha256 of [[path, sha256], ...] in path order. */
+/** The run note the newest study record holds (`take_away`, runner/outside.py): its files (a README, drawing stand-ins)
+ *  and its rewrite pairs, the same the page's Project ZIP carries (V84-WORKSPACE slice 6a). `{ unread }` when it cannot
+ *  be read; null when the Project has no study or the study no note. */
+export async function takeAwayNote(client, projectId, signal) {
+  let found = { study: null, run: null };
+  try {
+    // Page back until a writer Run announced a study or the history ends: a Project's last study may be older than 25 Runs (R14).
+    let before = null;
+    do {
+      const page = await client.projectHistory(projectId, { limit: 25, before, signal });
+      found = await newestStudy(client, projectId, page, signal);
+      before = page.next_before;
+    } while (!found.run && before);
+  } catch (error) { return { unread: `the study record could not be read (${error instanceof CliError ? error.code : error?.name || "error"})` }; }
+  const take = found.study?.take_away;
+  if (!take || !Array.isArray(take.files)) return null;
+  const files = take.files.filter(file => typeof file?.path === "string" && typeof file.text === "string");
+  const rewrite = (Array.isArray(take.rewrite) ? take.rewrite : []).filter(pair => typeof pair?.path === "string" && typeof pair.from === "string" && pair.from && typeof pair.to === "string");
+  return { files, rewrite, run: found.run };
+}
+
 export function stateDigest(files) {
   const pairs = Object.entries(files).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return sha256(JSON.stringify(pairs));
@@ -147,8 +171,22 @@ export async function pull(client, projectId, into, env = process.env) {
   const target = resolve(into);
   emptyTarget(target);                                                  // refused before a byte is fetched
   const { files, own, manifest } = checkTakeaway(await client.studyTakeaway(projectId), projectId);
-  const state = await systemPage(client, projectId);                     // read before a byte is written
-  for (const [path, bytes] of [...Object.entries(files), ...Object.entries(own)]) writeNew(target, path, bytes);
+  const state = await systemPages(client, projectId);                    // read before a byte is written
+  const note = await takeAwayNote(client, projectId);
+  const rewritten = [];
+  for (const [path, stored] of Object.entries(files)) {
+    let bytes = stored;
+    const pairs = note?.rewrite?.filter(pair => pair.path === path) ?? [];
+    if (pairs.length) {
+      try {
+        const text = new TextDecoder("utf-8", { fatal: true }).decode(stored);
+        const changed = pairs.reduce((source, pair) => source.split(pair.from).join(pair.to), text);
+        if (changed !== text) { bytes = Buffer.from(changed, "utf8"); rewritten.push(path); }
+      } catch { /* not text: kept as stored, as the page's ZIP keeps it */ }
+    }
+    writeNew(target, path, bytes);
+  }
+  for (const [path, bytes] of Object.entries(own)) writeNew(target, path, bytes);
   // A Project with a study not at its root (a second one) is a project of studies here as in the cloud: the engine's mark,
   // and the Project's name where the engine reads a project's title, unless the take carries its own layout file.
   const written = {};
@@ -161,16 +199,34 @@ export async function pull(client, projectId, into, env = process.env) {
       written[`${WS}/layout.toml`] = sha256(bytes);
     }
   }
-  // The Project's system state as a page, Vecteur's (in `written`, never in the take's files); a file of the Project's
-  // that bears its name is kept as the Project wrote it.
+  // The Project's System as the agent's levels, Vecteur's (in `written`, never in the take's files): the index and the
+  // part pages it names, all or none. Files of the Project's that bear their names are kept as the Project wrote them.
   let system;
+  const theirs = Object.keys(files).some(systemPath);
   if (state?.unread) system = { written: false, reason: state.unread };
-  else if (state && SYSTEM_PAGE in files) system = { written: false, reason: `the Project holds a file named ${SYSTEM_PAGE}; it is kept as the Project wrote it` };
+  else if (state && theirs) system = { written: false, reason: `the Project holds its own ${SYSTEM_PAGE} or ${SYSTEM_PAGES}/; they are kept as the Project wrote them` };
   else if (state) {
-    const bytes = Buffer.from(state.page, "utf8");
-    writeNew(target, SYSTEM_PAGE, bytes);
-    written[SYSTEM_PAGE] = sha256(bytes);
-    system = { path: join(target, SYSTEM_PAGE), as_of_turn: state.as_of_turn, run_id: state.run };
+    for (const [path, page] of [[SYSTEM_PAGE, state.index], ...Object.entries(state.pages).map(([part, page]) => [`${SYSTEM_PAGES}/${part}.md`, page])]) {
+      const bytes = Buffer.from(page, "utf8");
+      writeNew(target, path, bytes);
+      written[path] = sha256(bytes);
+    }
+    system = { path: join(target, SYSTEM_PAGE), pages: Object.keys(state.pages).length, record: state.head.record,
+      as_of_run: state.head.as_of_run, rebuilding: state.head.rebuilding };
+  }
+  // The run note: Vecteur's files (in `written`), never over a file of the Project's or of the take-away's own.
+  let takeAway;
+  if (note?.unread) takeAway = { written: [], rewritten: [], reason: note.unread };
+  else if (note) {
+    const paths = [];
+    for (const file of note.files) {
+      if (!safePath(file.path) || file.path in files || file.path in own || file.path in written || excludedBy(file.path)) continue;
+      const bytes = Buffer.from(file.text, "utf8");
+      writeNew(target, file.path, bytes);
+      written[file.path] = sha256(bytes);
+      paths.push(file.path);
+    }
+    takeAway = { written: paths, rewritten };
   }
   const pulled = { schema: "vecteur.pulled/1", origin: client.config.origin, project_id: projectId, head: manifest.head,
     state_digest: manifest.state_digest, files: manifest.files, written };
@@ -182,14 +238,19 @@ export async function pull(client, projectId, into, env = process.env) {
   writeStore(store, { ...(readStore(store) ?? {}), [key]: { head: manifest.head, state_digest: manifest.state_digest, files: manifest.files } });
   return { directory: target, project_id: projectId, head: manifest.head, state_digest: manifest.state_digest,
     files: Object.keys(files).length, bytes: Object.values(files).reduce((n, b) => n + b.length, 0),
-    left_out: manifest.left_out ?? [], since_last_pull: last ? { head: last.head, deleted, changed } : null, ...(system ? { system_state: system } : {}) };
+    left_out: manifest.left_out ?? [], since_last_pull: last ? { head: last.head, deleted, changed } : null, ...(system ? { system_state: system } : {}),
+    ...(takeAway ? { take_away: takeAway } : {}) };
 }
 
 // ---- what a folder of the engineer's holds ---------------------------------------------------------------------------
+/** `SYSTEM-STATE.md`, `system-state` or a path in it, in any case (a case-folding file system holds one of each). */
+const systemPath = path => { const folded = path.toLowerCase(); return folded === SYSTEM_PAGE.toLowerCase() || folded === SYSTEM_PAGES || folded.startsWith(`${SYSTEM_PAGES}/`); };
+
 export function excludedBy(path) {
   const parts = path.split("/"), base = parts.at(-1);
   if (parts[0] === OWN) return "the take-away's own folder";
   if (MACHINE.test(path)) return "this computer's own (the engine never shares it)";
+  if (systemPath(path)) return "Vecteur's System pages (vecteur sync writes them)";
   for (const part of parts.slice(0, -1)) {
     if (EXCLUDED_SEGMENTS.has(part)) return EXCLUDED_SEGMENTS.get(part);
     if (SECRET_NAMES.some(pattern => pattern.test(part))) return "inside a folder named as a secret";
