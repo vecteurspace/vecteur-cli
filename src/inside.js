@@ -26,8 +26,8 @@ const OBSERVE_ENTRY = fileURLToPath(new URL("./observe.js", import.meta.url));
 /** Claude Code versions with --plugin-dir, --settings and statusLine.refreshInterval (2.1.337 is the one probed). */
 const CAPABLE = /^2\.(?:[1-9]|\d{2,})\.\d+/;
 /** Claude Code versions whose session hooks were seen to merge with the user's own: 2.1.337, in print mode (the observer's
- * design, OBSERVER-TERMINAL/hook-merge-evidence/) and in three interactive sessions, `-c` and a `vecteur tabs` tab among
- * them (runtime/v8/V81/B-OBS/recording/). */
+ * design's hook-merge evidence) and in three interactive sessions, `-c` and a `vecteur tabs` tab among them (lane B-OBS's
+ * recording). */
 const OBSERVED = /^2\.1\.\d+/;
 
 /** Said once on this computer, after the first observed session, on the terminal the agent hands back (door.js, tabs.js):

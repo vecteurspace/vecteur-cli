@@ -2,7 +2,7 @@
   "files": {
     ".github/workflows/release.yml": {
       "mode": 420,
-      "sha256": "5b92ee3a7e0ed3ecad2f4984fc9e3c5fc8c35ae5b2fab2be8bc5fc22d3b5db55"
+      "sha256": "3e6e82e4ac392079b14dbde0a6b0160241878aa202e197e295a9e773fa494494"
     },
     ".release/verify.py": {
       "mode": 420,
@@ -18,7 +18,7 @@
     },
     "package.json": {
       "mode": 420,
-      "sha256": "5f9d8355d8cb92ab8648402ea005115c3a479c248b8e09e23ff3f737ddebdd81"
+      "sha256": "b30fd267715d7bbfdacdb1b268822baee7e7602db4eca1207644ef1195423921"
     },
     "plugin/.claude-plugin/plugin.json": {
       "mode": 420,
@@ -50,7 +50,7 @@
     },
     "src/choices.js": {
       "mode": 420,
-      "sha256": "9662e1e0e53bd3fbb5efef93b3e700fc575b04929ac1006697466fb72f39dbaa"
+      "sha256": "a4ed3f49607a15bc930c6a3de65fc8d9064ef51e80d56cd990fb373fd52d5eb1"
     },
     "src/client.js": {
       "mode": 420,
@@ -62,7 +62,7 @@
     },
     "src/contract.js": {
       "mode": 420,
-      "sha256": "a9730f5837ddded121c3e977f56a3ed66076d65e56c42c712bf6d2a64b2aaa0c"
+      "sha256": "2a01dc46bba648496ae4b2d3b1d89ee9e2b1f8a0871c0eb2d9d1fca1e295a0c6"
     },
     "src/credentials.js": {
       "mode": 420,
@@ -106,7 +106,7 @@
     },
     "src/inside.js": {
       "mode": 420,
-      "sha256": "b5bf822c785ae797a02ecb103e9f341a41168a70175125f697fb3edf5443fcc0"
+      "sha256": "27e137b4e49570a0c1c574fd866eb52459cd77e0c9075b4eaab2c675496f30b5"
     },
     "src/localfiles.js": {
       "mode": 420,
@@ -122,11 +122,11 @@
     },
     "src/observe.js": {
       "mode": 420,
-      "sha256": "e26a8caa4e27c62047d6254f7e4ed7a555f304f4db229c0093e63188554adac4"
+      "sha256": "31519eaff75cd29276ba7c831a755156553a70f055e7c6c2ad0b1eb5fd73e8cd"
     },
     "src/observed.js": {
       "mode": 420,
-      "sha256": "5e29f3d51daba875c71f514ffed1bf8e14c6129e48ec466536714f490853109d"
+      "sha256": "f84126f20ea6d8f888aa668ef1410a55514fa4f4d1de07e243c1a1c04b52216e"
     },
     "src/preferences.js": {
       "mode": 420,
@@ -138,7 +138,7 @@
     },
     "src/session.js": {
       "mode": 420,
-      "sha256": "b304affca0a03838172a7a0d7b25dc1650faec748d0497d075132e964d095b26"
+      "sha256": "d2d430fd6213ead80c9c082d4944704699656d65999e8efffaf0b263f1662e69"
     },
     "src/state.js": {
       "mode": 420,
@@ -174,7 +174,7 @@
     },
     "src/tui/view.js": {
       "mode": 420,
-      "sha256": "9fc712355ded49ee0933d8e26f5bf816f751ce166357225c53da27fe78a3033a"
+      "sha256": "a316286bc20c2d0bc7da19f5ef08f493f0b8ccd9da45e2bc34648e025342d3ae"
     },
     "src/update.js": {
       "mode": 420,
@@ -186,7 +186,7 @@
     },
     "src/verify-rule.js": {
       "mode": 420,
-      "sha256": "87f620e22f29872fec41b60c53f924676c9eb487175fbb5dff07fca839afb98f"
+      "sha256": "d93152e20768db63d099bb7c5fad140f589528946c8e77a72d357e541ef520b9"
     },
     "src/verify.js": {
       "mode": 420,
@@ -199,13 +199,13 @@
   },
   "release": {
     "cli": {
-      "contract_identity": "api-sha256:be7be9297a0d44885a43832e7c048565bf9fd25660038a896428b847e1e35259;run-wire-sha256:8d38642f31f158c7c43332af2b3e29d674262c242038d5d3850a82c52d6dbe51",
-      "integrity": "sha512-ZPxQhe7kDSki951i/Jbo4z76H/VbwXywyy5drhdciwOYUJ7sTTfI3++3Iv5Avay6LMVbHLO1bpkLqRu6G+eanA==",
+      "contract_identity": "api-sha256:ef5bb6bdcaa9f0ce015853edd47cf63c1c2780409ce64a023cde8fa2e319314c;run-wire-sha256:8d38642f31f158c7c43332af2b3e29d674262c242038d5d3850a82c52d6dbe51",
+      "integrity": "sha512-DVNwkcq2yhuC6obi8McVbxfyOTvz+3Yiibe+RFvXUmvnnBLHsERhqhzUHWVGu99cA12EMc94/DwHeS81vUzbfQ==",
       "package": "@vecteur/cli",
-      "version": "0.18.3"
+      "version": "0.18.4"
     },
     "schema": "release-cli.v1",
-    "tag": "v8.2.0"
+    "tag": "v8.2.1"
   },
   "tracked": [
     ".github/workflows/release.yml",

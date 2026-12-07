@@ -7,8 +7,8 @@ import { terminalText } from "../format.js";
 /*
  * The body of the cloud terminal is drawn as Claude Code 2.1.337 draws its interactive terminal (dark theme),
  * element for element: glyphs, colours, indentation and blank-line spacing are the ones captured from the real
- * binary (~/Vecteur/runtime/v8/LOOK/ref, inventory in REFERENCE.md). Vecteur's own facts sit where Claude Code
- * puts its analogous ones: the three-line header, the footer under the input, the completion line after a turn.
+ * binary. Vecteur's own facts sit where Claude Code puts its analogous ones: the three-line header, the footer under
+ * the input, the completion line after a turn.
  */
 const PALETTE = Object.freeze({ text: [255, 255, 255], secondary: [153, 153, 153], rule: [136, 136, 136],
   success: [78, 186, 101], error: [255, 107, 128], code: [177, 185, 249], warning: [255, 193, 7],

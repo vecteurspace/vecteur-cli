@@ -1,5 +1,5 @@
-/** The choices card in Vecteur's terminal and through MCP (Journal D-344, D-345; design runtime/v8/V82/TEAMSYNC/DESIGN.md
- * C2, C3): a separate reading of a finished answer, printed as text under it, and a follow-up drafted from one item that
+/** The choices card in Vecteur's terminal and through MCP (Journal D-344, D-345; the card's
+ * design, C2 and C3): a separate reading of a finished answer, printed as text under it, and a follow-up drafted from one item that
  * the engineer edits and sends. The words and the draft's frame are `./choices-card.js`, GENERATED from the web's owner
  * (`frontend/src/run/choices.ts`); this file only lays them out. Every string reaches the screen through the terminal's
  * own filter (`terminalText`): the record's strings are printed, never interpreted. */

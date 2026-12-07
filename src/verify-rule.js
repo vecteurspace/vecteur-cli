@@ -8,7 +8,7 @@ export function unitOf(unit) {
     const u = String(unit ?? '').trim();
     return NO_UNIT.test(u) ? '' : UNIT_ALIASES[u] ?? u;
 }
-export const sameUnit = (a, b) => !!unitOf(a) && unitOf(a) === unitOf(b);
+export const sameUnit = (a, b) => unitOf(a) === unitOf(b);
 const FIGURE = /^([-+−]?)(\d+)(?:\.(\d+)|,(?!\d{3}(?!\d))(\d+))?(?:[eE]([-+]?\d+))?(?:\s*([^\s\d][^\n]*))?$/;
 export function figure(text, unit) {
     const match = FIGURE.exec(String(text ?? '').trim());
@@ -22,7 +22,7 @@ const sheetFigure = (v) => figure(v.t ?? '', v.unit) ?? figure(v.n, v.unit);
 const holds = (x, sense, limit) => sense === '>=' ? x >= limit : sense === '>' ? x > limit : sense === '<=' ? x <= limit : sense === '<' ? x < limit : sense === '=' ? x === limit : null;
 export function secondState(number, row) {
     if (!sameUnit(row.unit, number.v.unit)) {
-        return { state: 'not verified', note: unitOf(row.unit) ? `Its unit (${row.unit}) is not the sheet's (${number.v.unit}).` : 'It states no unit.' };
+        return { state: 'not verified', note: unitOf(row.unit) ? `Its unit (${row.unit}) is not the sheet's${unitOf(number.v.unit) ? ` (${number.v.unit})` : ', which states no unit'}.` : 'It states no unit.' };
     }
     const mine = figure(row.mine, number.v.unit), sheet = sheetFigure(number.v);
     if (String(row.mine ?? '').trim() === '')

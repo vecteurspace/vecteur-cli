@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The observer's pointer (v8.1 row 2a, slice 1 of runtime/v8/V81/OBSERVER-TERMINAL/DESIGN.md r3). On a tested Claude Code
+ * The observer's pointer (v8.1 row 2a, slice 1 of the observer's design, revision 3). On a tested Claude Code
  * the session bare `vecteur` or a `vecteur tabs` tab opens gets two session-only hooks, SessionStart and SessionEnd
  * (inside.js); each runs this entry, which reads the hook's JSON on stdin and appends one line to
  * `~/.config/vecteur/observed/index.jsonl`: which session, which transcript file, which folder. It opens no transcript,

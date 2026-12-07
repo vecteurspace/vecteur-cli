@@ -961,7 +961,8 @@ export class Session extends EventEmitter {
    * names that sheet's digest, or no record of it can be read and it sits after the sheet's turn. */
   async sheetReviewed(projectId, page, study) {
     for (const row of page.runs) {
-      if (!row.request.review) continue;
+      // A review that stopped (the 20-minute bound, a failure, a cancel) leaves the sheet unreviewed (ACC80B D2).
+      if (!row.request.review || (row.response.terminal && row.response.terminal !== "completed")) continue;
       const event = row.response.events.findLast(item => item.kind === "review");
       const record = event ? await this.readRecord(projectId, event.payload.cas_ref).catch(() => null) : null;
       if (record ? record.sheet_sha256 === study.sheet_of.sha256 : reviewAt(study, page.runs, row.response.run_id) > study.sheet_of.turn) return true;

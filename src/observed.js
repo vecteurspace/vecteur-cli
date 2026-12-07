@@ -1,6 +1,6 @@
 /**
  * `vecteur observe`: the noted sessions, the off switch, and the preview of what an observed study would send (v8.1 row 2a,
- * slices 1 and 2 of runtime/v8/V81/OBSERVER-TERMINAL/DESIGN.md r3). Local only: this module makes no request, and
+ * slices 1 and 2 of the observer's design, revision 3). Local only: this module makes no request, and
  * `vecteur observe send` stops at the preview (the door that receives an observed study is not built).
  *
  * The reader denies by default. It keeps two line types, `user` and `assistant` with `isSidechain` false, and rebuilds
