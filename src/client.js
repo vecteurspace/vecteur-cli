@@ -680,20 +680,31 @@ export class VecteurClient {
     return this.#json("DELETE", "/api/credentials/self", { signal });
   }
 
-  /** The Project's system head (v8.4, CONTRACTS S1, `SystemHead`): the digest of its `vecteur.system.v2` record (null
-   * while none is built), `rebuilding`, and the people and declarations its texts' person tokens name. A runner with
-   * the System off answers `system_state_off`. */
-  async projectSystem(projectId, signal = undefined) {
-    const value = await this.#json("GET", `/api/projects/${encodeURIComponent(projectId)}/system`, { signal });
+  /** The Project's System as the reader's Workspace tree (v8.5, CONTRACTS S1 and S3, `SystemTree`): the one route the
+   * CLI reads it through. `view` is asked (`team` or `mine`); the answer's `view` is what was laid (`project`, the
+   * Project's stored record as it stands, where the team side is not this member's: `team_side` says why), `record` the
+   * `vecteur.system.v2` document inline (null while none is built), `projects[0]` this Project, and the people and
+   * declarations its texts' person tokens name. A token read never takes a Pro place (R7): the backend decides, never
+   * this client. A runner with the System off answers `system_state_off`. */
+  async projectSystemTree(projectId, view, signal = undefined) {
+    const query = new URLSearchParams({ view });
+    const value = await this.#json("GET", `/api/projects/${encodeURIComponent(projectId)}/system/tree?${query}`, { signal });
     const id = item => typeof item === "string" && item.length > 0 && item.length <= 256;
-    if (!exactKeys(value, ["schema", "record", "declared", "set_by", "as_of_run", "set_at", "rebuilding", "people", "declarations"])
-        || value.schema !== "vecteur.system.head/1" || typeof value.rebuilding !== "boolean"
-        || !(value.record === null || /^sha256:[0-9a-f]{64}$/.test(value.record))
-        || !(value.as_of_run === null || id(value.as_of_run))
+    if (!exactKeys(value, ["schema", "tree", "view", "rebuilding", "unchanged", "record", "projects", "reader", "people", "declarations", "team_side", "more_projects"])
+        || value.schema !== "vecteur.system.tree/1" || !/^sha256:[0-9a-f]{64}$/.test(value.tree)
+        || !["project", "mine", "team"].includes(value.view) || !["off", "unavailable", "open", "full", "on"].includes(value.team_side)
+        || (value.view === "team" && value.team_side !== "on")            // the team side is laid only for a member who has it
+        || typeof value.rebuilding !== "boolean" || value.unchanged !== false   // no `have` is sent: never unchanged
+        || !(value.record === null || (typeof value.record === "object" && !Array.isArray(value.record)))
+        || !Array.isArray(value.projects) || !value.projects.length
+        || !value.projects.every(item => item && id(item.id) && (item.as_of_run === null || id(item.as_of_run)) && typeof item.laid === "boolean")
+        || value.projects[0].id !== projectId                               // the path's Project is laid first (S3)
+        || !(value.reader === null || typeof value.reader === "object")   // its line is in the index (S7); not read here
         || !Array.isArray(value.people) || !value.people.every(item => exactKeys(item, ["id", "name"]) && id(item.id)
           && (item.name === null || typeof item.name === "string"))
-        || !Array.isArray(value.declarations) || !value.declarations.every(item => item && id(item.id) && id(item.by))) {
-      throw new CliError("system_invalid", "Server returned a malformed system head");
+        || !Array.isArray(value.declarations) || !value.declarations.every(item => item && id(item.id) && id(item.by))
+        || !Number.isSafeInteger(value.more_projects) || value.more_projects < 0) {
+      throw new CliError("system_invalid", "Server returned a malformed System tree");
     }
     return value;
   }

@@ -37,13 +37,13 @@ export function secondState(number, row) {
     }
     if (row.changes_the_decision)
         return { state: 'differs', note: '' };
-    const tolerance = (step) => step / 2 - 1e-9 * step;
     if (mine.step > sheet.step) {
         return Math.abs(mine.n - sheet.n) <= mine.step / 2 + 1e-9 * mine.step
             ? { state: 'not verified', note: 'It is written more coarsely than the sheet; they agree only after rounding.' }
             : { state: 'differs', note: '' };
     }
-    return Math.abs(mine.n - sheet.n) < tolerance(sheet.step) ? { state: 'confirmed', note: '' } : { state: 'differs', note: '' };
+    const half = Math.sign(mine.n) === Math.sign(sheet.n) ? 1e-9 : -1e-9;
+    return Math.abs(mine.n - sheet.n) <= sheet.step / 2 + half * sheet.step ? { state: 'confirmed', note: '' } : { state: 'differs', note: '' };
 }
 const words = (text) => String(text ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const names = (text, id) => new RegExp(`(^|[^a-z0-9_])${id.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^a-z0-9_])`).test(String(text ?? '').toLowerCase());

@@ -27,8 +27,13 @@ export function resolveWorkspace(account, value) {
 export async function resolveRunProject(client, explicitId) {
   if (explicitId !== undefined) return explicitId;
   const selected = client.config.projectId;
-  if (!selected) throw new CliError("project_selection_required",
-    "Select a Project with `vecteur project use <name-or-id>` after persistent login, or pass --project <id>");
+  if (!selected) {
+    // The origin is asked first, so a CLI it no longer serves says `client_outdated` and how to update, never only that no
+    // Project is selected (ACC821 N3: 0.18.3's `vecteur -p`); any other failure of that read leaves the selection refusal.
+    await client.projectList().catch(error => { if (error?.code === "client_outdated") throw error; });
+    throw new CliError("project_selection_required",
+      "Select a Project with `vecteur project use <name-or-id>` after persistent login, or pass --project <id>");
+  }
   const projects = await client.projectList();
   if (!projects.some(project => project.id === selected)) {
     throw new CliError("project_not_found",

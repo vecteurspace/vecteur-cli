@@ -10,6 +10,7 @@ import { FolderRegistry } from "./folders.js";
 import { canonicalJson, human, progress } from "./format.js";
 import { resolveRunProject } from "./projects.js";
 import { readStore, withStoreLock, writeStore } from "./store.js";
+import { LOCAL_DOOR } from "./grammar.js";
 import { readPulled } from "./study.js";
 import { VENDORS, executingServer, runVendor, shellLine, vendorArgv } from "./vendors.js";
 import { OBSERVE_NOTICE, banner, claudeInside, refreshStatus } from "./inside.js";
@@ -24,6 +25,9 @@ import { notedSince } from "./observe.js";
  *   4. the engineer's own Claude Code or Codex with the Vecteur MCP (found without it: the setup is offered in place, one
  *      key, then work continues), under Vecteur's banner and with Vecteur inside it (inside.js);
  *   5. the Vecteur cloud agent, with the browser sign-in when nobody is logged in.
+ * Before the person's own agent opens in a folder no cloud Project is linked to, the folder's System is built here, on
+ * this computer, for that agent to read (localstate.js, v8.4.1 row 4h), unless --no-state or VECTEUR_NO_STATE=1; only a
+ * copy that carries the local door does so (grammar.js LOCAL_DOOR: the test build, not the published package, R12).
  * The engine's page beside the agent, the ve plugin's install and the engine's identity left in v8.2 (row 2e): the engine
  * is the agent's to run. `engineCommand` stays one release, for the sentence a moved engine verb answers.
  * On Windows only the cloud door opens, and --agent says so.
@@ -222,7 +226,7 @@ export async function setup(vendor, { cwd = process.cwd(), env = process.env, st
 
 /** Bare `vecteur` on a terminal. */
 export async function door(command, { cwd = process.cwd(), env = process.env } = {}) {
-  const { agents, choice } = await context(command, cwd, env, { first: !env.VECTEUR_TABS });
+  const { agents, linked, choice } = await context(command, cwd, env, { first: !env.VECTEUR_TABS });
   const local = choice.door !== "cloud";
   let state = agents.find(row => row.agent === choice.door);
   // The user's own agent opens under Vecteur's mark (inside.js banner); the cloud says why it opened.
@@ -232,6 +236,13 @@ export async function door(command, { cwd = process.cwd(), env = process.env } =
   // A first run opens Vecteur and says, dim, how the person's own agent opens from now on; it is no folder's door.
   const own = choice.first && (agents.find(row => row.found && row.mcp) ?? agents.find(row => row.found));
   if (own) note(dim(`From now on vecteur opens your ${VENDORS[own.agent]} with Vecteur inside (now: vecteur --agent ${own.agent}) · vecteur tabs shows all of them`, env));
+  // The local door (row 4h): this folder's System, built here, for the person's own agent to read. A folder linked to a
+  // cloud Project gets its Project's System from `vecteur sync`; a tab of `vecteur tabs` leaves it to the start before it;
+  // --no-state (VECTEUR_NO_STATE=1) skips it; the published package carries no local door (LOCAL_DOOR, ruling R12).
+  if (LOCAL_DOOR && local && !linked && !env.VECTEUR_TABS && [undefined, "", "0"].includes(env.VECTEUR_NO_STATE)) {
+    const { buildHere, builtLine } = await import("./localstate.js");
+    note(dim(builtLine(await buildHere(cwd, env)), env));
+  }
   if (local && state.found && !state.mcp && await confirm(`${VENDORS[choice.door]} is here without the Vecteur MCP. Add it now? [Y/n] `)) {
     await setup(choice.door, { cwd, env, state });
     state = await agentState(choice.door, cwd, env);

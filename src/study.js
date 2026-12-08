@@ -206,13 +206,13 @@ export async function pull(client, projectId, into, env = process.env) {
   if (state?.unread) system = { written: false, reason: state.unread };
   else if (state && theirs) system = { written: false, reason: `the Project holds its own ${SYSTEM_PAGE} or ${SYSTEM_PAGES}/; they are kept as the Project wrote them` };
   else if (state) {
-    for (const [path, page] of [[SYSTEM_PAGE, state.index], ...Object.entries(state.pages).map(([part, page]) => [`${SYSTEM_PAGES}/${part}.md`, page])]) {
+    for (const [path, page] of Object.entries(state.texts)) {
       const bytes = Buffer.from(page, "utf8");
       writeNew(target, path, bytes);
       written[path] = sha256(bytes);
     }
-    system = { path: join(target, SYSTEM_PAGE), pages: Object.keys(state.pages).length, record: state.head.record,
-      as_of_run: state.head.as_of_run, rebuilding: state.head.rebuilding };
+    system = { path: join(target, SYSTEM_PAGE), pages: Object.keys(state.texts).length - 1, tree: state.tree.tree, view: state.tree.view,
+      as_of_run: state.tree.projects[0].as_of_run, rebuilding: state.tree.rebuilding };
   }
   // The run note: Vecteur's files (in `written`), never over a file of the Project's or of the take-away's own.
   let takeAway;

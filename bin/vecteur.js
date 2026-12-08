@@ -155,6 +155,7 @@ async function main() {
   command.launch = { ...update.launchOf(process.argv.slice(2), process.cwd()), noAutoUpdate: !!command.noAutoUpdate };
   if (command.noAutoUpdate) process.env.VECTEUR_NO_AUTO_UPDATE = "1";      // the tabs and agents this start opens inherit it
   if (command.noObserve) process.env.VECTEUR_NO_OBSERVE = "1";               // and this: no session of this start is noted
+  if (command.noState) process.env.VECTEUR_NO_STATE = "1";                   // and this: no folder's System is built (row 4h)
   started = command;
   if (command.kind === "moved") throw new CliError("verb_moved", await movedSentence(command));   // nothing is read or sent
   if (command.dir !== undefined) {

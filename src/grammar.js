@@ -1,4 +1,12 @@
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { CliError, isRequestKey, isStateHash } from "./client.js";
+
+/** Whether this copy carries the local door (row 4h, localstate.js): the test build does, the published package does
+ * not until the owner's GO (ruling R12; scripts/pack-door.mjs makes the test build). Without it bare `vecteur` and its
+ * help are 0.18.7's. */
+const doorModule = new URL("./localstate.js", import.meta.url);
+export const LOCAL_DOOR = doorModule.protocol === "file:" && existsSync(fileURLToPath(doorModule));   // a bundler's URL: none
 
 /**
  * The one door's grammar (A5 §2.4). Bare `vecteur` and a positional prompt start work here; `-p` answers once (print).
@@ -19,7 +27,9 @@ Options
                        --json, --timeout <seconds>
   -c, --continue       continue this folder's last session;  -r, --resume [id]
   -m, --model <model>  -C <dir>  --agent claude|codex  --cloud
-  -h, --help           -V, --version
+${LOCAL_DOOR ? `  --no-state           a start here writes SYSTEM-STATE.md, system-state/ and .vecteur/system.json
+                       for your agent; this skips it (also VECTEUR_NO_STATE=1)
+` : ""}  -h, --help           -V, --version
 
 More: vecteur tabs · setup claude|codex · doctor · update · help advanced
 `;
@@ -94,11 +104,11 @@ function firstWord(args) {
   return -1;
 }
 
-/** `--no-auto-update` and `--no-observe` go with any command (before a `--`): they are the CLI's, never a verb's or the
+/** `--no-auto-update`, `--no-observe` and `--no-state` go with any command (before a `--`): they are the CLI's, never a verb's or the
  * engine's. */
 export function parseCommand(argv) {
   const args = [...argv], flags = {};
-  for (const [flag, key] of [["--no-auto-update", "noAutoUpdate"], ["--no-observe", "noObserve"]]) {
+  for (const [flag, key] of [["--no-auto-update", "noAutoUpdate"], ["--no-observe", "noObserve"], ["--no-state", "noState"]]) {
     const literal = args.indexOf("--"), at = args.findIndex((arg, i) => arg === flag && (literal < 0 || i < literal));
     if (at >= 0) { args.splice(at, 1); flags[key] = true; }
   }

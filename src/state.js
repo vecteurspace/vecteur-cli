@@ -29,11 +29,11 @@ const unitOf = unit => cut(unit, UNIT_MAX);
 const number = value => typeof value === "number" && Number.isFinite(value);
 const figureOf = v => v && number(v.n) ? { value: v.n, unit: unitOf(v.unit) } : null;
 
-async function readRecord(client, projectId, casRef, signal, most = RECORD_MAX_BYTES) {
+async function readRecord(client, projectId, casRef, signal) {
   const chunks = []; let size = 0;
   await client.artifactGet(casRef, projectId, chunk => {
     size += chunk.byteLength;
-    if (size > most) throw new CliError("record_too_large", "The record is larger than this tool reads");
+    if (size > RECORD_MAX_BYTES) throw new CliError("record_too_large", "The record is larger than this tool reads");
     chunks.push(chunk);
   }, signal);
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -49,14 +49,15 @@ export async function newestStudy(client, projectId, page, signal) {
   return { study: null, run: null };
 }
 
-// ---- the Project's System (v8.4 row 4d; `vecteur.system.v2`, built by sysstate and named by the Project's system head) --
-// The CLI reads the head (`GET /api/projects/{p}/system`, S1) and the record it names, by digest; it never re-renders a
-// text: the index and the part pages are sysstate's (`sysstate/texts.py`), with only the renderer's person tokens
-// replaced from the head's people (S7). Nothing here reaches a cloud turn (D-355 (5)).
+// ---- the Project's System (v8.4 row 4d, v8.5 rows 5b, 5d, 5f; `vecteur.system.v2`, built and laid by sysstate) --------
+// One read path (S1): the reader's Workspace tree, `GET /api/projects/{p}/system/tree`, the record inline. The CLI asks
+// `team` (or `mine`) and is answered it only where the member already has the team side, else the Project's own record
+// (view `project`); it never takes a place (R7) and never lays, compares or re-renders: the index and the part pages are
+// sysstate's (`sysstate/texts.py`), the "since you last looked" line included, with only the renderer's person tokens
+// replaced from the answer's people (S7). Nothing here reaches a cloud turn (D-355 (5)).
 export const SYSTEM_PAGE = "SYSTEM-STATE.md";
 export const SYSTEM_PAGES = "system-state";                 // one `<part id>.md` per part the index names
 export const SYSTEM_MAX_BYTES = 48 * 1024;                  // the tool's `system`, at most (its description says it)
-const SYSTEM_RECORD_MAX_BYTES = 2 * 1024 * 1024;            // S7: a record is at most 2 MiB of canonical JSON
 const TEXT_MAX_BYTES = 2_000 * 4;                           // bar AL: a text is at most 2,000 tokens of ceil(UTF-8 bytes / 4)
 const NAME_MAX = 64;
 const PART_NAME_MAX = 200;                                   // characters of a part's name (sysstate's are a few words)
@@ -83,7 +84,7 @@ export const ISO_TIME = /^\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d{1,9})?)?(?
 const isTime = value => isText(value) && ISO_TIME.test(value) && Number.isFinite(Date.parse(value));
 
 /** Why a record is not one this CLI reads (a sentence), or null. A v1 record or a malformed one fails closed. */
-function unreadable(record) {
+export function unreadable(record) {
   if (record?.schema === "vecteur.system.v1") return "its record is of an earlier version";
   if (!isObject(record) || record.schema !== "vecteur.system.v2") return "the record is not a system record this CLI reads";
   const { parts, values, moments, texts } = record;
@@ -109,82 +110,90 @@ function unreadable(record) {
   return null;
 }
 
-/** The Project's System as the head names it: `{head, record}`; `{head}` while none is built; `{head, unread}` (a
- * sentence) when it is there but cannot be read here; null when the origin serves no System (the runner's switch off).
- * Refusals of the head read are `{unread}`; any other error is the caller's. */
-export async function readSystem(client, projectId, signal) {
-  let head;
-  try { head = await client.projectSystem(projectId, signal); }
+/** The Project's System as the tree route answers it (`view`: `team`, or `mine`): `{tree, record}`; `{tree}` while none
+ * is built; `{tree, unread}` (a sentence) when it is there but cannot be read here; null when the origin serves no System
+ * (the runner's switch off). Refusals of the read are `{unread}`; any other error is the caller's. */
+export async function readSystem(client, projectId, signal, view = "team") {
+  let tree;
+  try { tree = await client.projectSystemTree(projectId, view, signal); }
   catch (error) {
     if (!(error instanceof CliError)) throw error;
-    return error.code === OFF ? null : { unread: `the head could not be read (${error.code})` };
+    return error.code === OFF ? null : { unread: `the tree could not be read (${error.code})` };
   }
-  if (!head.record) return { head };
-  let record;
-  try { record = await readRecord(client, projectId, head.record, signal, SYSTEM_RECORD_MAX_BYTES); }
-  catch (error) {
-    if (error instanceof CliError || error instanceof SyntaxError) return { head, unread: `the record could not be read (${error instanceof CliError ? error.code : "not JSON"})` };
-    throw error;
-  }
-  const why = unreadable(record);
-  return why ? { head, unread: why } : { head, record };
+  if (!tree.record) return { tree };
+  const why = unreadable(tree.record);
+  return why ? { tree, unread: why } : { tree, record: tree.record };
 }
 
-/** A text with the renderer's own tokens replaced (S7): `{person:<id>}` by that person's name in the head's `people`,
- * `{declared_by:<declaration id>}` by its declarer's; "a member" for one the head lists with no name, "a former member"
+/** A text with the renderer's own tokens replaced (S7): `{person:<id>}` by that person's name in the answer's `people`,
+ * `{declared_by:<declaration id>}` by its declarer's; "a member" for one the answer lists with no name, "a former member"
  * for one it does not list (ARCH84 MINOR 8, as the web says it). One pass: a name
  * that reads like a token stays that name. Nothing else changes: a quoted `{ person:` (sysstate writes source braces
- * with a space) is not a token. */
-export function resolvePersons(page, head) {
-  const names = new Map((head?.people ?? []).map(p => [p.id, plain(p.name ?? "").trim().slice(0, NAME_MAX) || null]));
-  const declarers = new Map((head?.declarations ?? []).map(d => [d.id, d.by]));
-  return page.replace(/\{(person|declared_by):([^}]*)\}/g, (_, kind, id) => {
-    const person = kind === "person" ? id : declarers.get(id);
-    return names.has(person) ? names.get(person) || UNNAMED : FORMER;
-  });
+ * with a space) is not a token. `named`: the tree answer, or a directory's record's persons (`localstate.js`). */
+export function resolvePersons(page, named) {
+  const name = personNames(named), declarers = new Map((named?.declarations ?? []).map(d => [d.id, d.by]));
+  return page.replace(/\{(person|declared_by):([^}]*)\}/g, (_, kind, id) => name(kind === "person" ? id : declarers.get(id)));
 }
 
-/** The three levels' files for `vecteur sync`: `{head, index, pages {part id: text}}` (persons resolved), or
- * `{unread}`, or null when the origin serves no System. Never throws: a sync never fails on its System. */
+/** A person id to the name a reader is given (`resolvePersons`): the answer's name, "a member", "a former member". */
+const personNames = named => {
+  const names = new Map((named?.people ?? []).map(p => [p.id, plain(p.name ?? "").trim().slice(0, NAME_MAX) || null]));
+  return id => names.has(id) ? names.get(id) || UNNAMED : FORMER;
+};
+
+/** The agent's levels of a record as files, `{"SYSTEM-STATE.md": index, "system-state/<part id>.md": page, ...}`, persons
+ * named from `named` (S7): the one page writer of both doors, `vecteur sync` (the tree the origin answers) and the local
+ * door (`localstate.js`: the persons a directory's record carries). */
+export function systemTexts(record, named) {
+  return Object.fromEntries([[SYSTEM_PAGE, resolvePersons(record.texts.index, named)],
+    ...Object.entries(record.texts.parts).map(([id, page]) => [`${SYSTEM_PAGES}/${id}.md`, resolvePersons(page, named)])]);
+}
+
+/** The three levels' files for `vecteur sync`: `{tree, texts}` (`systemTexts`), or `{unread}`, or null when the origin
+ * serves no System. Never throws: a sync never fails on its System. */
 export async function systemPages(client, projectId, signal) {
   let found;
   try { found = await readSystem(client, projectId, signal); }
   catch (error) { return { unread: `the System could not be read (${error?.name || "error"})` }; }
   if (!found) return null;
   if (found.unread) return { unread: `${SYSTEM_WORDS.unavailable}: ${found.unread}` };
-  if (!found.record) return { unread: found.head.rebuilding ? SYSTEM_WORDS.building : SYSTEM_WORDS.none };
-  const { head, record } = found;
-  return { head, index: resolvePersons(record.texts.index, head),
-    pages: Object.fromEntries(Object.entries(record.texts.parts).map(([id, page]) => [id, resolvePersons(page, head)])) };
+  if (!found.record) return { unread: found.tree.rebuilding ? SYSTEM_WORDS.building : SYSTEM_WORDS.none };
+  return { tree: found.tree, texts: systemTexts(found.record, found.tree) };
 }
 
 /** A bare ISO date is that whole day (UTC); a time is itself. */
 export const asOfTime = value => Date.parse(/^\d{4}-\d\d-\d\d$/.test(value) ? `${value}T23:59:59.999Z` : value);
 
-/** `vecteur_project_state`'s `system`: the index (no `part`), a part's page (`part`), each turn with its time (`turns`,
- * the newest TURNS_MAX), the values and table cells as they stood at `as_of` or when turn `as_of_turn` ended (now, when
- * only `name` is given), and what moved after turn `since_turn` (from `moments[].turn`), at most SYSTEM_MAX_BYTES of JSON.
+/** `vecteur_project_state`'s `system`: the index (no `part`), a part's page (`part`), each turn of this Project with its
+ * time and who asked it (`turns`, the newest TURNS_MAX), the values and table cells as they stood at `as_of` or when turn `as_of_turn` ended
+ * (now, when only `name` is given), and what moved after turn `since_turn` (from `moments[].turn`), at most
+ * SYSTEM_MAX_BYTES of JSON. Turns are this Project's (`projects[0]`): on a laid tree each Project numbers its own, so
+ * another Project's moment is read by its time, as an import is.
  * As of a turn, a version of a turn stands when its turn is at most that turn, and a version of another moment (an
  * import, a commit) when its time is at most that turn's. `name` (case-insensitive, a part of a value's name or place,
  * or of a table's row or column label) narrows the lists before the bound, so a value the bound would leave out is
  * reached by name. Texts
  * are sysstate's, each one `quoted` value; names, places, files and labels are quoted; numbers are typed. */
 export function systemProjection(found, { part = null, asOf = null, asOfTurn = null, sinceTurn = null, name = null } = {}) {
-  const { head } = found;
-  const out = { record: head.record, as_of_run: head.as_of_run ?? null, rebuilding: head.rebuilding === true };
+  const { tree } = found, own = tree.projects[0].id;
+  const out = { tree: tree.tree, view: tree.view, team_side: tree.team_side, as_of_run: tree.projects[0].as_of_run, rebuilding: tree.rebuilding };
   if (found.unread) return { ...out, state: "unavailable", sentence: `${SYSTEM_WORDS.unavailable}: ${found.unread}.` };
-  if (!found.record) return { ...out, state: head.rebuilding ? "building" : "none", sentence: head.rebuilding ? SYSTEM_WORDS.building : SYSTEM_WORDS.none };
+  if (!found.record) return { ...out, state: tree.rebuilding ? "building" : "none", sentence: tree.rebuilding ? SYSTEM_WORDS.building : SYSTEM_WORDS.none };
   const { record } = found;
-  Object.assign(out, { state: head.rebuilding ? "rebuilding" : "current", ...(head.rebuilding ? { sentence: SYSTEM_WORDS.rebuilding } : {}),
+  Object.assign(out, { state: tree.rebuilding ? "rebuilding" : "current", ...(tree.rebuilding ? { sentence: SYSTEM_WORDS.rebuilding } : {}),
     pages: Object.keys(record.texts.parts) });
-  const turnList = record.moments.filter(m => Number.isSafeInteger(m.turn)).map(m => ({ turn: m.turn, time: m.time })).sort((a, b) => a.turn - b.turn);
+  const ownTurns = record.moments.filter(m => Number.isSafeInteger(m.turn) && (m.project ?? own) === own);
+  // Who asked each turn, named as the pages name a person (v8.4.0 production test A3: "who asked turn 2" had no answer).
+  const asker = personNames(tree);
+  const turnList = ownTurns.map(m => ({ turn: m.turn, time: m.time, asked_by: m.who ? { ...quotedText(asker(m.who)), written_by: "member" } : null }))
+    .sort((a, b) => a.turn - b.turn);
   Object.assign(out, { turns: turnList.slice(-TURNS_MAX), turns_left_out: Math.max(0, turnList.length - TURNS_MAX) });
-  if (part === null) out.index = quotedText(resolvePersons(record.texts.index, head));
+  if (part === null) out.index = quotedText(resolvePersons(record.texts.index, tree));
   else {
     const node = record.parts.find(p => p.id === part), page = record.texts.parts[part];
-    out.part = { id: part, name: node ? quotedText(node.name) : null, page: page ? quotedText(resolvePersons(page, head)) : null };
+    out.part = { id: part, name: node ? quotedText(node.name) : null, page: page ? quotedText(resolvePersons(page, tree)) : null };
   }
-  const turns = new Map(record.moments.filter(m => Number.isSafeInteger(m.turn)).map(m => [m.id, m.turn]));
+  const turns = new Map(ownTurns.map(m => [m.id, m.turn]));
   const files = new Map(record.files.filter(f => f.paths.length).map(f => [f.id, f.paths[0]]));
   const ended = asOfTurn === null ? null : turnList.filter(x => x.turn <= asOfTurn).at(-1) ?? null;   // the newest turn up to `as_of_turn`
   const at = asOfTurn !== null ? (ended ? Date.parse(ended.time) : -Infinity) : asOf === null ? Infinity : asOfTime(asOf);
@@ -193,7 +202,8 @@ export function systemProjection(found, { part = null, asOf = null, asOfTurn = n
   const named = (...texts) => needle === null || texts.some(t => String(t).toLowerCase().includes(needle));
   const order = (a, b) => Date.parse(a.as_of) - Date.parse(b.as_of) || Date.parse(a.learned) - Date.parse(b.learned);
   const fileOf = id => files.has(id) ? quotedText(files.get(id)) : null;
-  const item = (v, e, extra = {}) => ({ part: v.part, name: quotedText(v.name), unit: unitOf(v.unit),
+  const projectOf = node => typeof node.project === "string" ? { project: labelId(node.project) } : {};   // a laid tree's
+  const item = (v, e, extra = {}) => ({ ...projectOf(v), part: v.part, name: quotedText(v.name), unit: unitOf(v.unit),
     value: e.value, ...extra,
     since: e.as_of, turn: turns.get(e.moment) ?? null, file: fileOf(e.file), place: quotedText(e.place) });
   // A value's statements are read as one chain: in v8.4 a value has one statement (one work); v8.5's team work may give it
@@ -215,7 +225,7 @@ export function systemProjection(found, { part = null, asOf = null, asOfTurn = n
       if (typeof value !== "number" || !named(label, column)) return null;
       let from = versions.length - 1;
       while (from > 0 && versions[from - 1].cells[i]?.[j] === value) from--;
-      return { part: t.part, table: quotedText(t.place), file: fileOf(last.file), row: quotedText(label), column: quotedText(column), value,
+      return { ...projectOf(t), part: t.part, table: quotedText(t.place), file: fileOf(last.file), row: quotedText(label), column: quotedText(column), value,
         since: versions[from].as_of, turn: turns.get(versions[from].moment) ?? null };
     })).filter(Boolean);
   }).sort((a, b) => Date.parse(b.since) - Date.parse(a.since));
@@ -281,7 +291,7 @@ const stateOf = (verify, id) => {
 
 /** `vecteur_project_state`: the Project, its last writer Run, the study as typed rows with their Verify state, and the
  * cost this month. */
-export async function projectState(client, projectId, { webUrl, signal, sinceTurn = null, part = null, asOf = null, asOfTurn = null, name = null }) {
+export async function projectState(client, projectId, { webUrl, signal, view = "team", sinceTurn = null, part = null, asOf = null, asOfTurn = null, name = null }) {
   const read = await readProject(client, projectId, signal);
   const { project, page, study } = read;
   const web = webUrl(project.id);
@@ -295,9 +305,9 @@ export async function projectState(client, projectId, { webUrl, signal, sinceTur
       coverage: value.coverage === "incomplete" ? "incomplete" : "complete" };
   } catch (error) { if (!(error instanceof CliError)) throw error; }
   const run = (turn) => runOfTurn(study, turn);
-  const found = await readSystem(client, project.id, signal);
-  const system = !found ? undefined : found.head ? systemProjection(found, { part, asOf, asOfTurn, sinceTurn, name })
-    : { record: null, as_of_run: null, rebuilding: false, state: "unavailable", sentence: `${SYSTEM_WORDS.unavailable}: ${found.unread}.` };
+  const found = await readSystem(client, project.id, signal, view);
+  const system = !found ? undefined : found.tree ? systemProjection(found, { part, asOf, asOfTurn, sinceTurn, name })
+    : { tree: null, view: null, team_side: null, as_of_run: null, rebuilding: false, state: "unavailable", sentence: `${SYSTEM_WORDS.unavailable}: ${found.unread}.` };
   return {
     notice: QUOTED_NOTICE,
     project: { id: project.id, name: quoted(project.name, "member"), role: project.role, web_url: web },
