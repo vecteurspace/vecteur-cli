@@ -33,6 +33,8 @@ export class Session extends EventEmitter {
     this.origin = resolveOrigin(env, undefined, origin);
     this.status = "Starting"; this.draft = ""; this.project = null; this.run = null; this.binding = null;
     this.attachments = []; this.model = model; this.depth = null; this.closed = false; this.busy = false;
+    // The use case `/workflow <id>` started this draft from: the next admitted send names it (spec §4.4), then it is dropped.
+    this.workflow = null;
     this.followController = null; this.prompt = null; this.generation = 0;
     this.lifecycle = new AbortController();
     this.offline = offline; this.loginGeneration = 0; this.promptGeneration = 0;
@@ -226,7 +228,7 @@ export class Session extends EventEmitter {
     if (previousAccount && previousAccount !== account.id && !(unsigned && transferUnsigned)) {
       clearTimeout(this.draftTimer); this.registry?.saveDraft(this.draft); this.draft = "";
       this.followController?.abort(); this.generation++; this.run = null; this.project = null; this.binding = null; this.attachments = [];
-      this.model = null; this.depth = null; this.projectName = null; this.lastPrintedRun = null;
+      this.model = null; this.depth = null; this.projectName = null; this.lastPrintedRun = null; this.workflow = null;
     }
     this.account = account;
     this.activeCredential = { kind: this.env.VECTEUR_TOKEN ? 'environment' : 'stored', token };
@@ -477,6 +479,7 @@ export class Session extends EventEmitter {
         const body = { ask: text, attachments: selections.map(item => item.source_handle),
           parent_state_hash: newest?.state_hash ?? null, ui_context: { layout: 'folder' },
           ...(selections.length ? { selections } : {}), ...(this.model ? { model_choice: this.model } : {}), ...(this.depth ? { depth: this.depth } : {}),
+          ...(this.workflow ? { workflow: this.workflow } : {}),
           ...(this.answers ? { interactive: true } : {}) };   // v8.1 row 1i: a person here answers the turn's questions (pipes, print mode and MCP never)
         return this.admitPendingLocked(this.registry.reserveRun(project.id, body, draftRef));
       }, this.env);
@@ -518,7 +521,7 @@ export class Session extends EventEmitter {
     }
     this.registry.finishRunAdmission(pending.key);
     if (this.draft === pending.body.ask) { clearTimeout(this.draftTimer); this.draft = ""; }
-    this.attachments = [];
+    this.attachments = []; this.workflow = null;
     this.message(pending.body.ask, "user");
     this.run = { ...ack, ask: pending.body.ask, ...(pending.body.depth ? { depth: pending.body.depth } : {}), events: [], terminal: "", open: true };
     this.status = "Running"; this.change();

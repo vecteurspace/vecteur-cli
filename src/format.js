@@ -229,8 +229,12 @@ export function fillPrompt(workflow, valueOf) {
 /** The ask the engineer edits: each blank shown as its description in brackets, as the web shows it. */
 export const scaffold = workflow => fillPrompt(workflow, argument => `[${argument.description}]`);
 
+/** `bid_or_presales` -> `Bid or presales`, as the web says a role (`roleLabel`). */
+const roleWords = role => { const words = plainLine(role).replace(/_/g, " ").replace(/\bai\b/g, "AI"); return words.charAt(0).toUpperCase() + words.slice(1); };
+
 export function humanWorkflows(workflows) {
-  return workflows.length ? workflows.map(w => `${plainLine(w.id)} · ${plainLine(w.name)} · ${plainLine(w.description)}\n`).join("")
+  return workflows.length ? workflows.map(w => `${plainLine(w.id)} · ${plainLine(w.name)} · ${plainLine(w.description)}\n`
+    + (w.roles?.length ? `  Roles: ${w.roles.map(roleWords).join(", ")}\n` : "")).join("")
     : "No workflows.\n";
 }
 

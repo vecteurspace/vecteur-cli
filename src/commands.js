@@ -36,7 +36,7 @@ add("offline", "Draft without any network activity", s => {
 add("resume", "Reconnect or reconcile an interrupted ask", s => s.resume());
 add("quit", "Save draft and detach; cloud Run continues", s => s.close(), { aliases: ["exit"] });
 add("drafts", "Recover a saved draft", s => s.recoverDraft());
-add("clear", "Clear this draft; Ctrl+_ restores the edit", s => { s.lastClearedDraft = s.draft; s.setDraft(""); });
+add("clear", "Clear this draft; Ctrl+_ restores the edit", s => { s.lastClearedDraft = s.draft; s.setDraft(""); s.workflow = null; });
 add("mode", "Model, execution location and payer", s => s.message(s.modeDetails()));
 add("model", "Choose the next Run's model", s => s.modelChoice(), { requires: "login" });
 add("deep", "Deep engineering on or off for your next asks (off until turned on)", s => s.toggleDeep(), { requires: "login" });
@@ -89,7 +89,8 @@ add("workflow", "List the guided workflows, or start a draft from one", async (s
   if (s.draft.trim() && !data.map(scaffold).includes(s.draft)) throw new CliError("draft_kept", "Your draft is kept; /clear it first to start from a workflow");
   // The blanks this draft may still hold: a send with one left is held here, before any upload or Project is made.
   s.blanks = data.flatMap(item => item.arguments.map(argument => `[${argument.description}]`));
-  s.setDraft(scaffold(workflow)); s.message(humanWorkflow(workflow, false).trimEnd());
+  // The next send names this use case (`workflow`), edited or not; a send, /clear or another card drops it.
+  s.setDraft(scaffold(workflow)); s.workflow = workflow.id; s.message(humanWorkflow(workflow, false).trimEnd());
 }, { argument: "[id]" });
 add("link", "Link an existing Project to this folder", s => s.link(), { requires: "login" });
 add("unlink", "Remove this folder's Project binding", async s => {

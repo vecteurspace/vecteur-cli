@@ -30,11 +30,14 @@ const selectionInput = z.object({
   selected_extract_ids: z.array(z.string().min(1)).min(1),
   method: z.literal("exact-extract"),
 }).strict();
+// `workflow`: the id of the use case the ask was filled from (vecteur_workflow_list), so the Run records it (spec §4.4).
+const workflowInput = z.string().min(1).optional();
 const submitInput = z.object({
   project_id: z.string().min(1),
   ask: z.string().min(1),
   selections: z.array(selectionInput).min(1).optional(),
   discard_pending_material: z.boolean().optional(),
+  workflow: workflowInput,
 }).strict();
 const runInput = z.object({ run_id: z.string().min(1) }).strict();
 const startInput = z.object({
@@ -43,6 +46,7 @@ const startInput = z.object({
   discard_pending_material: z.boolean().optional(),
   request_key: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
   parent_state_hash: z.string().regex(/^[0-9a-f]{64}$/).nullable().optional(),
+  workflow: workflowInput,
 }).strict();
 const ackFields = {
   run_id: z.string().min(1), state_hash: z.string().min(1),
@@ -120,6 +124,9 @@ const workflowListOutput = z.object({
     arguments: z.array(z.object({ name: text, description: text, required: z.literal(true) })),
     files: z.object({ label: text, required: z.boolean(), formats: z.array(text) }).optional(),
     steps: z.object({ bring: text, get: text }),
+    // The card's members (v8.7): the onboarding roles a use case serves, its line, icon and data; an older origin
+    // serves none of them.
+    roles: z.array(text).optional(), summary: text.optional(), icon: text.optional(), data: text.optional(),
   })),
 }).strict();
 
@@ -192,7 +199,7 @@ export async function createVecteurMcpServer(client = new VecteurClient(), shutd
       argsSchema: z.object(Object.fromEntries(workflow.arguments.map(item => [item.name, text.describe(item.description)]))),
     }, values => ({ messages: [{ role: "user", content: { type: "text", text: `${fillPrompt(workflow, item => values[item.name])}\n\n`
       + (workflow.files?.required ? "Attach the file first with vecteur_material_attach and pass its returned selections. " : "")
-      + "Send this ask with vecteur_run_submit (or vecteur_run_start for a long run) in your project." } }] }));
+      + `Send this ask with vecteur_run_submit (or vecteur_run_start for a long run) in your project, with workflow "${workflow.id}".` } }] }));
   }
   // Upload is not admission. Pending material lives in the private local store beside the login,
   // so a restarted server still refuses a submit/start that omits it. It is kept until a submit/start
@@ -284,7 +291,7 @@ export async function createVecteurMcpServer(client = new VecteurClient(), shutd
 
   tool(server, "vecteur_run_submit",
     `Submit an ask and return its terminal record. Pass vecteur_material_attach's returned selections verbatim; omitting this Project's pending material refuses, also after a server restart (attach again for its selections). Set discard_pending_material=true to forget this Project's pending material and use only the supplied selections (or none). For long Runs use vecteur_run_start and poll vecteur_run_status. The first ask to a Project in this server's life waits for the user's yes in this assistant's own prompt. ${BYPASS_WORDS}`,
-    submitInput, runOutput, async ({ project_id: projectId, ask, selections, discard_pending_material }, context) => {
+    submitInput, runOutput, async ({ project_id: projectId, ask, selections, discard_pending_material, workflow }, context) => {
       const progressToken = context.mcpReq._meta?.progressToken;
       const onEvent = progressToken === undefined ? null : (event) => context.mcpReq.notify({
           method: "notifications/progress",
@@ -295,7 +302,7 @@ export async function createVecteurMcpServer(client = new VecteurClient(), shutd
           },
         });
       await allowAsks(context, projectId);
-      return withMaterial(projectId, selections, discard_pending_material, () => client.runSubmit(projectId, ask, onEvent, signal(context), undefined, selections));
+      return withMaterial(projectId, selections, discard_pending_material, () => client.runSubmit(projectId, ask, onEvent, signal(context), undefined, selections, { workflow }));
     });
 
   tool(server, "vecteur_run_get", "Get one Vecteur run record, including an open run.", runInput, runOutput,
@@ -305,14 +312,14 @@ export async function createVecteurMcpServer(client = new VecteurClient(), shutd
     runOutput, ({ run_id: runId }, context) => client.runEvents(runId, null, signal(context)));
 
   tool(server, "vecteur_run_start", `Admit without waiting. Pass attached material's returned selections verbatim; omitting this Project's pending material refuses, also after a server restart (attach again for its selections). Set discard_pending_material=true to forget this Project's pending material and use only the supplied selections (or none). Freeze request_key, ask and parent_state_hash (null for no head) for retries. Detaching never cancels. The first ask to a Project in this server's life waits for the user's yes in this assistant's own prompt. ${BYPASS_WORDS}`,
-    startInput, startOutput, async ({ project_id, ask, request_key, parent_state_hash, selections, discard_pending_material }, context) => {
+    startInput, startOutput, async ({ project_id, ask, request_key, parent_state_hash, selections, discard_pending_material, workflow }, context) => {
       // A refusal here keeps the start's recovery fields (the key and parent the caller froze).
       await allowAsks(context, project_id).catch(error => {
         if (error instanceof AskFirst) throw error;
         throw Object.assign(worded(error.code, error.message), { request_key, parent_state_hash: parent_state_hash ?? null });
       });
       return withMaterial(project_id, selections, discard_pending_material, () => client.runStart(project_id, ask, {
-        requestKey: request_key, parentStateHash: parent_state_hash, selections, signal: signal(context),
+        requestKey: request_key, parentStateHash: parent_state_hash, selections, workflow, signal: signal(context),
       }));
     }, true);
   tool(server, "vecteur_run_status", "Poll one bounded Run record: its terminal state (completed, failed, cancelled, budget; empty while open) and last event sequence. A Run started here never asks during its turn: a question from the agent is in its answer; reply with a new ask.",
@@ -432,7 +439,7 @@ export async function createVecteurMcpServer(client = new VecteurClient(), shutd
       return { available: true, status: value.status, card: value.record, note: aside ? `${CHOICES_WORDS.note} ${aside}` : CHOICES_WORDS.note };
     });
 
-  tool(server, "vecteur_workflow_list", "List the guided workflows (also served as this server's prompts): what to bring, what you get, and the ask with its {{blanks}}. Fill every blank, then send it with vecteur_run_submit.",
+  tool(server, "vecteur_workflow_list", "List the guided workflows (also served as this server's prompts): what to bring, what you get, and the ask with its {{blanks}}. Fill every blank, then send it with vecteur_run_submit and workflow set to its id.",
     z.object({}).strict(), workflowListOutput, (_input, context) => client.workflows(signal(context)));
 
   // Where a Project stands and what Verify read (v8.2 row 2d, L1; `state.js`): reads only, USD 0. Text a model or a

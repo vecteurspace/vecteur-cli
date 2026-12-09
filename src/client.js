@@ -557,7 +557,10 @@ export class VecteurClient {
         && w.steps && [w.steps.bring, w.steps.get].every(text)
         && (w.files === undefined || (w.files && text(w.files.label) && Array.isArray(w.files.formats)
           && w.files.formats.every(text)))
-        && Array.isArray(w.arguments) && w.arguments.every(a => a && /^[A-Za-z0-9_]+$/.test(a.name) && text(a.description)));
+        && Array.isArray(w.arguments) && w.arguments.every(a => a && /^[A-Za-z0-9_]+$/.test(a.name) && text(a.description))
+        // v8.7: the roles a use case serves, its icon, summary and data line; an older origin serves none of them.
+        && (w.roles === undefined || (Array.isArray(w.roles) && w.roles.every(text)))
+        && [w.icon, w.summary, w.data].every(v => v === undefined || text(v)));
     if (!valid) throw new CliError("workflows_invalid", "Server returned malformed workflow data");
     return value;
   }
@@ -846,7 +849,8 @@ export class VecteurClient {
   }
 
   /** One bounded admission. Callers own the key; neither timeout nor conflict generates another. */
-  async runStart(projectId, ask, { requestKey, parentStateHash, attachments, selections, depth, modelChoice, review, signal } = {}) {
+  /** `workflow`: the use case the ask was filled from, named on the Run (spec §4.4); never on a review. */
+  async runStart(projectId, ask, { requestKey, parentStateHash, attachments, selections, depth, modelChoice, workflow, review, signal } = {}) {
     let parent = parentStateHash;
     try {
       if (!isRequestKey(requestKey)) throw new CliError("request_key_invalid", "request_key must be 8–64 letters, digits, _ or -");
@@ -866,7 +870,8 @@ export class VecteurClient {
       // A review (Verify) is the web's and /verify's body: its ask, the head as parent, nothing else.
       const body = review ? { ask, review: true, parent_state_hash: parent } : { ask, ...material, parent_state_hash: parent, ui_context: null,
         ...(depth === undefined ? {} : { depth }),
-        ...(modelChoice === undefined ? {} : { model_choice: modelChoice }) };
+        ...(modelChoice === undefined ? {} : { model_choice: modelChoice }),
+        ...(workflow === undefined ? {} : { workflow }) };
       return await withAdmissionLock(() => this.#startAdmission(projectId, body, requestKey, signal), this.localEnv ?? process.env);
     } catch (error) { throw this.#startFailure(error, requestKey, parent); }
   }
@@ -950,8 +955,8 @@ export class VecteurClient {
   }
 
   /** The blocking door: admit, follow to the terminal, return the record. */
-  async runSubmit(projectId, ask, onEvent = null, signal = undefined, parentStateHash = undefined, selections = undefined, { modelChoice } = {}) {
-    const value = await this.runStart(projectId, ask, { requestKey: randomUUID(), parentStateHash, selections, modelChoice, signal });
+  async runSubmit(projectId, ask, onEvent = null, signal = undefined, parentStateHash = undefined, selections = undefined, { modelChoice, workflow } = {}) {
+    const value = await this.runStart(projectId, ask, { requestKey: randomUUID(), parentStateHash, selections, modelChoice, workflow, signal });
     try { return await this.runEvents(value.run_id, onEvent, signal); }
     catch (error) { throw admittedFailure(error, value.run_id); }
   }
