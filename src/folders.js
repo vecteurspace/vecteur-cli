@@ -57,7 +57,8 @@ function readRegistry(file) {
     delete row.draft; delete row.draftAt;
     if (!row.drafts || typeof row.drafts !== "object" || Array.isArray(row.drafts)
         || Object.values(row.drafts).some(draft => !draft || typeof draft.text !== "string"
-          || typeof draft.revision !== "string" || !Number.isFinite(draft.at))) {
+          || typeof draft.revision !== "string" || !Number.isFinite(draft.at)
+          || (draft.workflow !== undefined && typeof draft.workflow !== "string"))) {
       throw new CliError("store_unreadable", "Saved drafts are invalid; existing bytes were preserved");
     }
     for (const [id, draft] of Object.entries(row.drafts)) {
@@ -79,7 +80,7 @@ export class FolderRegistry {
     this.home = env.HOME || homedir();
     this.file = join(dirname(credentialsPath(env)), "folders.json");
     this.key = createHash("sha256").update(JSON.stringify([origin, accountId, this.folder.path])).digest("hex");
-    this.lastDraft = ""; this.draftRef = null;
+    this.lastDraft = ""; this.lastWorkflow = null; this.draftRef = null;
     try {
       const newest = this.state().drafts[0];
       if (newest) this.selectDraft(newest.id);
@@ -229,33 +230,35 @@ export class FolderRegistry {
     }
     const drafts = Object.entries(row?.drafts ?? {}).map(([id, value]) => ({ id, ...value }))
       .sort((a, b) => b.at - a.at);
-    return { draft: this.lastDraft, drafts,
+    return { draft: this.lastDraft, workflow: this.lastWorkflow, drafts,
       pendingCreate: row?.pendingCreate ?? null, pendingRun: row?.pendingRun ?? null };
   }
 
-  transferDraftTo(destination, text) {
+  transferDraftTo(destination, text, workflow = null) {
     destination.requireAccount();
     if (this.accountId !== UNSIGNED_ACCOUNT || destination.origin !== this.origin
         || destination.folder.path !== this.folder.path) throw new CliError("draft_scope_invalid", "Draft transfer scope differs");
-    this.saveDraft(text);
-    destination.newDraft(); destination.saveDraft(text);
+    this.saveDraft(text, workflow);
+    destination.newDraft(); destination.saveDraft(text, workflow);
     this.saveDraft(""); // Conditional revision consumption preserves a concurrent newer source edit.
   }
 
-  newDraft() { this.draftRef = null; this.lastDraft = ""; }
+  newDraft() { this.draftRef = null; this.lastDraft = ""; this.lastWorkflow = null; }
 
   selectDraft(id) {
     const selected = this.state().drafts.find(row => row.id === id);
     if (!selected) throw new CliError("draft_unavailable", "This saved draft changed; restart to reload it");
-    this.draftRef = { id, revision: selected.revision }; this.lastDraft = selected.text;
+    this.draftRef = { id, revision: selected.revision }; this.lastDraft = selected.text; this.lastWorkflow = selected.workflow ?? null;
     return selected.text;
   }
 
-  saveDraft(text) {
+  /** `workflow`: the use case `/workflow <id>` started the draft from, kept with it so a restored draft still names it. */
+  saveDraft(text, workflow = null) {
     if (typeof text !== "string" || Buffer.byteLength(text) > MAX_DRAFT_BYTES) {
       throw new CliError("draft_too_large", `Draft exceeds ${MAX_DRAFT_BYTES} bytes; attach a file instead`);
     }
-    if (text === this.lastDraft) return;
+    if (!text) workflow = null;
+    if (text === this.lastDraft && workflow === this.lastWorkflow) return;
     const next = this.#update(row => {
       row.drafts ??= {};
       const matches = this.draftRef && row.drafts[this.draftRef.id]?.revision === this.draftRef.revision;
@@ -266,10 +269,10 @@ export class FolderRegistry {
       if (!matches && Object.keys(row.drafts).length >= 20) throw new CliError("drafts_full",
         "20 saved drafts already exist. Recover and clear an older draft before saving another.");
       const id = matches ? this.draftRef.id : randomUUID(), revision = randomUUID();
-      row.drafts[id] = { text, revision, at: Date.now() };
+      row.drafts[id] = { text, revision, at: Date.now(), ...(workflow ? { workflow } : {}) };
       return { id, revision };
     });
-    this.draftRef = next; this.lastDraft = text;
+    this.draftRef = next; this.lastDraft = text; this.lastWorkflow = workflow;
   }
 
   reserveRun(projectId, body, draftRef = this.draftRef) {
@@ -289,7 +292,7 @@ export class FolderRegistry {
       const ref = row.pendingRun.draftRef;
       if (ref && row.drafts?.[ref.id]?.revision === ref.revision) delete row.drafts[ref.id];
       if (ref && this.draftRef?.id === ref.id && this.draftRef.revision === ref.revision) {
-        this.lastDraft = ""; this.draftRef = null;
+        this.lastDraft = ""; this.lastWorkflow = null; this.draftRef = null;
       }
       delete row.pendingRun;
     });

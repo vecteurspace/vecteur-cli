@@ -262,7 +262,7 @@ export async function interactiveUpdate(session, { check = false } = {}) {
   }
   await session.transition(async () => {
     if (session.run?.open || session.offline || session.registry?.state().pendingRun || session.registry?.state().pendingCreate) fail("update_deferred", "Session changed; update deferred");
-    session.registry?.saveDraft(session.draft);
+    session.registry?.saveDraft(session.draft, session.workflow);
     const receipt = await stageUpdate(plan, { signal: session.lifecycle.signal, progress: text => { session.status = text; session.change(); } });
     session.restart = { receipt, args: ["--origin", session.origin, ...(session.noBrowser ? ["--no-browser"] : []), ...(session.terminalFlags ?? [])], env: session.env, cwd: session.cwd };
     session.message(`Verified CLI ${receipt.version} activated. Restarting; no ask is sent. Recovery: ${quote(process.execPath)} ${quote(receipt.recovery)}`);
@@ -524,7 +524,7 @@ export async function updateInTerminal(session, error, launch) {
   session.status = "Updating Vecteur…"; session.change();
   try {
     await session.transition(async () => {
-      session.registry?.saveDraft(session.draft);
+      session.registry?.saveDraft(session.draft, session.workflow);
       const receipt = await stageUpdate(plan, { signal: session.lifecycle.signal });
       session.restart = { receipt, args: launch.argv, env: session.env, cwd: launch.cwd };
       session.close();

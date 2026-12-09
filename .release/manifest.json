@@ -2,7 +2,7 @@
   "files": {
     ".github/workflows/release.yml": {
       "mode": 420,
-      "sha256": "768fad86d6d41fb834cbab2dd89aa945742e9918eda9590ee098cadaa51c4939"
+      "sha256": "fd0d30468f9ee5e09d00526dd24b74dd40b6f4ebd9c4d0cb06b355655fd61672"
     },
     ".release/verify.py": {
       "mode": 420,
@@ -18,7 +18,7 @@
     },
     "package.json": {
       "mode": 420,
-      "sha256": "b878e8d914ef897347036d96b72e8593539e7fe5c4a05884acee4c62776f0f19"
+      "sha256": "4ca4eb264e030da20c9d1f1f24fdef0adee7c74269aa3f5b05b5ccafce1e13f5"
     },
     "plugin/.claude-plugin/plugin.json": {
       "mode": 420,
@@ -90,7 +90,7 @@
     },
     "src/folders.js": {
       "mode": 420,
-      "sha256": "4b8bb57d362e4260f697eb4aa209f14a98f26c194e17bf4fb93868108aa6b15a"
+      "sha256": "4cc8da532f1dda8cfe0a8fa0edd9d85e411191d32c45bc1eb6b8c0c59dce846c"
     },
     "src/format.js": {
       "mode": 420,
@@ -138,7 +138,7 @@
     },
     "src/session.js": {
       "mode": 420,
-      "sha256": "7a3153ba6df2812ef8ed99645f0ce7c1f68d2044b4ccd8474a3aeaf0e03f5cf3"
+      "sha256": "cdd0030e133135b448f9c8594d97736ac35f419ee04ce042e105e287ac0097b9"
     },
     "src/state.js": {
       "mode": 420,
@@ -178,7 +178,7 @@
     },
     "src/update.js": {
       "mode": 420,
-      "sha256": "917468296d3a8e1bbdad6c927b489a8ad042ddf4ba45929c47eb12c32bb76b4e"
+      "sha256": "1751bd3e13e2a26b86655b1232f261885e13ba2cb32acdf1d068d9d6c1426828"
     },
     "src/vendors.js": {
       "mode": 420,
@@ -200,12 +200,12 @@
   "release": {
     "cli": {
       "contract_identity": "api-sha256:2a03ddb2a3301e5918c2bfac6e8cdf217db34bd56309817064be51fbb6edfa48;run-wire-sha256:6cac7e6b6514f8b7851582e022574f20ea104da610e434787e5a30b23d335799",
-      "integrity": "sha512-C7TT43MSo/ncwWN5CbZGIzS6sWjQbwz2krWK1CpFoBukbk56QUd5Nhqm96MsicyKiOJzRB8VCDTspmvelm5vNQ==",
+      "integrity": "sha512-Jigp13oDw1iQ0Pnc8icCpwMUDak6fSLuJxJjR5O/PaWReAgqVDVv1c0b3Yo41hu1qaXASziHC3Tgq9i3t561bw==",
       "package": "@vecteur/cli",
-      "version": "0.18.10"
+      "version": "0.18.11"
     },
     "schema": "release-cli.v1",
-    "tag": "v8.7.0"
+    "tag": "v8.7.1"
   },
   "tracked": [
     ".github/workflows/release.yml",

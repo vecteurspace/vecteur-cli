@@ -102,7 +102,7 @@ export class Session extends EventEmitter {
       const saved = this.env.VECTEUR_TOKEN ? null : readCredentials(this.env);
       const token = this.signedOut ? null : this.env.VECTEUR_TOKEN ?? saved?.logins?.[this.origin]?.token;
       this.registry = token ? FolderRegistry.forCredential({ origin: this.origin, token, env: this.env, cwd: this.cwd }) : null;
-      if (this.registry && !this.draft) this.draft = this.registry.state().draft;
+      if (this.registry && !this.draft) this.restoreDraft();
       if (!this.registry) this.unsignedDraft();
     }
     this.status = this.run?.open ? "Offline draft — the cloud Run continues; /resume to reconnect" : "Offline draft — /login when ready";
@@ -137,7 +137,7 @@ export class Session extends EventEmitter {
     if (this.registry) return;
     this.registry = new FolderRegistry({ origin: this.origin, accountId: UNSIGNED_ACCOUNT, cwd: this.cwd, env: this.env });
     if (this.draft || !restore) this.registry.newDraft();
-    else this.draft = this.registry.state().draft;
+    else this.restoreDraft();
   }
 
   initialize(options = {}) { return this.transition(async () => {
@@ -163,7 +163,7 @@ export class Session extends EventEmitter {
       if (!this.registry) {
         this.registry = FolderRegistry.forCredential({ origin: this.origin, token, env: this.env, cwd: this.cwd });
         if (this.registry && this.draft) this.registry.newDraft();
-        else if (this.registry) this.draft = this.registry.state().draft;
+        else if (this.registry) this.restoreDraft();
         else this.unsignedDraft({ restore: false });
       }
       throw error;
@@ -215,7 +215,7 @@ export class Session extends EventEmitter {
       if (!this.registry && (TRANSIENT.has(error.code) || AUTH_ERRORS.has(error.code))) {
         this.registry = FolderRegistry.forCredential({ origin: this.origin, token, env: this.env, cwd: this.cwd });
         if (this.draft && this.registry) this.registry.newDraft();
-        else if (this.registry) this.draft = this.registry.state().draft;
+        else if (this.registry) this.restoreDraft();
         else this.unsignedDraft({ restore: false });
       }
       this.account = null;
@@ -226,7 +226,7 @@ export class Session extends EventEmitter {
     if (account.id === UNSIGNED_ACCOUNT) throw new CliError("account_invalid", "Reserved local draft identity cannot authenticate");
     const unsigned = previousAccount === UNSIGNED_ACCOUNT ? this.registry : null;
     if (previousAccount && previousAccount !== account.id && !(unsigned && transferUnsigned)) {
-      clearTimeout(this.draftTimer); this.registry?.saveDraft(this.draft); this.draft = "";
+      clearTimeout(this.draftTimer); this.registry?.saveDraft(this.draft, this.workflow); this.draft = "";
       this.followController?.abort(); this.generation++; this.run = null; this.project = null; this.binding = null; this.attachments = [];
       this.model = null; this.depth = null; this.projectName = null; this.lastPrintedRun = null; this.workflow = null;
     }
@@ -235,7 +235,7 @@ export class Session extends EventEmitter {
     const newRegistry = !this.registry || this.registry.accountId !== account.id;
     if (newRegistry) this.registry = new FolderRegistry({ origin: this.origin, accountId: account.id, cwd: this.cwd, env: this.env });
     if (newRegistry && this.draft) {
-      if (unsigned && transferUnsigned) unsigned.transferDraftTo(this.registry, this.draft);
+      if (unsigned && transferUnsigned) unsigned.transferDraftTo(this.registry, this.draft, this.workflow);
       else this.registry.newDraft();
     }
     this.registry.rememberLogin(token);
@@ -254,8 +254,8 @@ export class Session extends EventEmitter {
           label: `${new Date(row.at).toISOString()} · ${row.text.slice(0, 100)}`, value: row.id,
         })));
         if (!current()) return;
-        this.draft = this.registry.selectDraft(id);
-      } else this.draft = this.registry.state().draft;
+        this.restoreDraft(id);
+      } else this.restoreDraft();
     }
     this.change(); // Publish the account/draft boundary before any more asynchronous reads.
     const projects = await this.client.projectList(controller.signal);
@@ -342,21 +342,27 @@ export class Session extends EventEmitter {
   recoverDraft() {
     return this.transition(async () => {
       if (!this.registry) throw new CliError("login_required", "Use /login before recovering saved drafts");
-      clearTimeout(this.draftTimer); this.registry.saveDraft(this.draft);
+      clearTimeout(this.draftTimer); this.registry.saveDraft(this.draft, this.workflow);
       const drafts = this.registry.state().drafts;
       if (!drafts.length) { this.message("No saved drafts."); return; }
       const id = await this.choose("Recover a saved draft", drafts.map(row => ({
         label: `${new Date(row.at).toISOString()} · ${row.text.slice(0, 100)}`, value: row.id,
       })));
-      this.draft = this.registry.selectDraft(id); this.change();
+      this.restoreDraft(id); this.change();
     });
+  }
+
+  /** The saved draft, or the one chosen by `id`, with the use case it was started from (ACC87 F2). */
+  restoreDraft(id) {
+    this.draft = id ? this.registry.selectDraft(id) : this.registry.state().draft;
+    this.workflow = this.registry.state().workflow;
   }
 
   setDraft(text) {
     this.draft = text;
     clearTimeout(this.draftTimer);
     if (this.registry) this.draftTimer = setTimeout(() => {
-      try { this.registry.saveDraft(this.draft); } catch (error) { this.report(error); }
+      try { this.registry.saveDraft(this.draft, this.workflow); } catch (error) { this.report(error); }
     }, 200);
     this.change();
   }
@@ -419,7 +425,7 @@ export class Session extends EventEmitter {
     this.setDraft(text);
     const blank = this.blanks?.find(known => text.includes(known));
     if (blank) { this.status = `Replace ${blank} with your own value, then send`; this.change(); return; }   // the server refuses it too, later
-    this.registry?.saveDraft(text);
+    this.registry?.saveDraft(text, this.workflow);
     const draftRef = structuredClone(this.registry?.draftRef ?? null);
     this.busy = true; this.status = "Submitting"; this.change();
     try {
@@ -1191,7 +1197,7 @@ export class Session extends EventEmitter {
       const client = this.client;
       await client.credentialSelfRevoke();
       if (client !== this.client || this.closed) return;
-      clearTimeout(this.draftTimer); this.registry?.saveDraft(this.draft);
+      clearTimeout(this.draftTimer); this.registry?.saveDraft(this.draft, this.workflow);
       await withAdmissionLock(() => {
         if (!this.env.VECTEUR_TOKEN) clearCredentials(this.env, this.origin);
         else endGrants({origin:this.origin,accountId:this.account.id},this.env);
@@ -1232,7 +1238,7 @@ export class Session extends EventEmitter {
     if (this.closed) return;
     try {
       if (!this.registry && this.draft) this.unsignedDraft({ restore: false });
-      if (this.registry) this.registry.saveDraft(this.draft);
+      if (this.registry) this.registry.saveDraft(this.draft, this.workflow);
     }
     catch (error) { this.message(`Draft could not be saved: ${error.code ?? "store_error"}`, "error"); }
     this.closed = true; this.generation++; this.cancelLogin(); this.lifecycle.abort(); this.followController?.abort(); clearTimeout(this.draftTimer);
