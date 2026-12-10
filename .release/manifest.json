@@ -2,7 +2,7 @@
   "files": {
     ".github/workflows/release.yml": {
       "mode": 420,
-      "sha256": "0988087baed12b6da090954ba26bb50bb65c0cfd6e04e7c8ecda5fa238cf7e58"
+      "sha256": "c6cfbf0f14dd7b7bc6551cbd74846e7308e18d161055675f4b36fdeab4a06669"
     },
     ".release/verify.py": {
       "mode": 420,
@@ -18,7 +18,7 @@
     },
     "package.json": {
       "mode": 420,
-      "sha256": "136d4e3c461c55ba2861b0cc6a1293df1eed6f6bae152039f31a47b6878cdb9d"
+      "sha256": "15e4d28b7757638b97a4813048767543739e21c2a45514a510ae7a4f775e5487"
     },
     "plugin/.claude-plugin/plugin.json": {
       "mode": 420,
@@ -62,7 +62,7 @@
     },
     "src/contract.js": {
       "mode": 420,
-      "sha256": "61e6e4c134478a280ff18bd6a4c1542d0fbd4a97d8e6c1e47b6bf358541ae6ab"
+      "sha256": "7aee0d281f3baf1ca13f40f81bb85a2a1d1477d5298f26ce3bd59e6adbddcac4"
     },
     "src/credentials.js": {
       "mode": 420,
@@ -118,7 +118,7 @@
     },
     "src/mcp.js": {
       "mode": 420,
-      "sha256": "860073faece148b619da246f26dd26c9e9c6b9aa206dc9d4d855a9d520282392"
+      "sha256": "8b52f50c50f2e8e83d721f30389651fdf80a32868b97831bd11b499b243b1a27"
     },
     "src/note-check.js": {
       "mode": 420,
@@ -146,7 +146,7 @@
     },
     "src/state.js": {
       "mode": 420,
-      "sha256": "869b3b9529e9b4937b600f1760d9b8acd6fe2cc4a7b59c30b6c2bbd02840197c"
+      "sha256": "d494606d942b361eb0839fc94665ca80b4ddc343d0aee43cb6130479ae1b57e5"
     },
     "src/status.js": {
       "mode": 420,
@@ -203,13 +203,13 @@
   },
   "release": {
     "cli": {
-      "contract_identity": "api-sha256:ccc6240cbb38a9f09880b64166f20569aa748bb1db89975301a97fd8026af35e;run-wire-sha256:6cac7e6b6514f8b7851582e022574f20ea104da610e434787e5a30b23d335799",
-      "integrity": "sha512-QvqXNBrioA3JLH1kKfZxNfzWy6CvNi92lmHJa7eJ2AmBzWQTxO6oxTrgqiCM735ppCTwfwLyksvr7Jokr0wsEA==",
+      "contract_identity": "api-sha256:9a3235318ab06f16006eccc74c0043028994469a34adf387be78c44451c0c000;run-wire-sha256:9c3fa83d6fa1cd5029daf8ece3fc21ce2ce1638d06225fb6d698bee6618cb35d",
+      "integrity": "sha512-dYKIEHLo58oYWaJdYM5/iBt466wjiE7E9F9p8LqLfb6kWz8eTsJHhyhnq97T9AVXls7I2G6gJCz8iU7o0FRZIw==",
       "package": "@vecteur/cli",
-      "version": "0.19.0"
+      "version": "0.19.2"
     },
     "schema": "release-cli.v1",
-    "tag": "v9.0.0"
+    "tag": "v9.6.0"
   },
   "tracked": [
     ".github/workflows/release.yml",
