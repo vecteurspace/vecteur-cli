@@ -1,6 +1,6 @@
 {
   "name": "@vecteur/cli",
-  "version": "0.18.11",
+  "version": "0.18.12",
   "type": "module",
   "bin": {
     "vecteur": "bin/vecteur.js"
@@ -30,6 +30,7 @@
     "src/commands.js",
     "src/terminal.js",
     "src/markdown.js",
+    "src/note-check.js",
     "src/tui/view.js",
     "src/diagnostics.js",
     "src/preferences.js",

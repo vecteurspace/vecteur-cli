@@ -15,6 +15,7 @@ import * as fs from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 
 import { CliError } from "./errors.js";
+import { checkedNote } from "./note-check.js";
 import { readStore, writeStore } from "./store.js";
 import { credentialsPath } from "./credentials.js";
 import { scanNormalized } from "./exchange.js";
@@ -62,6 +63,8 @@ export function stateDigest(files) {
   const pairs = Object.entries(files).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return sha256(JSON.stringify(pairs));
 }
+
+export { checkedNote };   // generated from the page's (frontend/src/run/notecheck.ts): the same check, the same bytes
 
 /** A relative POSIX path the store would publish: no absolute, empty, `.` or `..` segment, backslash or control. */
 export function safePath(path) {
@@ -221,7 +224,7 @@ export async function pull(client, projectId, into, env = process.env) {
     const paths = [];
     for (const file of note.files) {
       if (!safePath(file.path) || file.path in files || file.path in own || file.path in written || excludedBy(file.path)) continue;
-      const bytes = Buffer.from(file.text, "utf8");
+      const bytes = Buffer.from(file.path.endsWith(".md") ? checkedNote(file.text) : file.text, "utf8");   // the note only: never the stand-in
       writeNew(target, file.path, bytes);
       written[file.path] = sha256(bytes);
       paths.push(file.path);

@@ -1,18 +1,19 @@
 // GENERATED from frontend/src/run/markdown.ts; no runtime frontend dependency.
 export const studyPath = (value) => value.replace(/(?<![\w.-])(?:\/work)?\/study\//g, '');
-export const readerPaths = (source) => studyPath(source.replace(/`(?:\/work)?\/study\/?`|(?<![\w/.-])(?:\/work)?\/study\/?(?=[\s:;,.!?)]|$)/g, 'the study folder'));
-const LISTED_FILE = /^\s*[-*]\s+`?[\w./-]+\.\w{1,5}`?\s*$/;
-const LIST_LEAD = /^(?:\*\*)?(?:all\s+|the\s+)?(?:files?|deliverables?|outputs?|everything)\b[^\n]*:\s*(?:\*\*)?$/i;
-export function withoutClosingFileList(source) {
+export const readerPaths = (source) => studyPath(source.replace(/`(?:\/work)?\/study\/?`/g, '`./`').replace(/(?<![\w/.-])(?:\/work)?\/study\/?(?=[\s:;,.!?)]|$)/g, './'));
+const LISTED_FILE = /^\s*[-*]\s+`?([\w./-]+\.\w{1,5})`?\s*$/;
+const LIST_LEAD = /^(?:\*\*)?(?:(?:all\s+|the\s+)?(?:files?|deliverables?|outputs?|everything)\b|.*(?:`\.\/`|(?<![\w.])\.\/(?![\w.])))[^\n]*:\s*(?:\*\*)?$/i;
+export function withoutClosingFileList(source, files) {
     const lines = source.split('\n');
     const out = [];
+    const listed = (line) => { const name = LISTED_FILE.exec(line)?.[1]; return !!name && (!files || files.has(studyPath(name))); };
     for (let at = 0; at < lines.length; at += 1) {
         if (LIST_LEAD.test(readerPaths(lines[at]).trim())) {
             let end = at + 1;
             while (end < lines.length && lines[end].trim() === '')
                 end += 1;
             let last = end;
-            while (last < lines.length && LISTED_FILE.test(lines[last]))
+            while (last < lines.length && listed(lines[last]))
                 last += 1;
             if (last > end && (last === lines.length || !/^\s*[-*]\s/.test(lines[last]))) {
                 at = last - 1;

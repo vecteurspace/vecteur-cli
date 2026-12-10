@@ -2,7 +2,7 @@
   "files": {
     ".github/workflows/release.yml": {
       "mode": 420,
-      "sha256": "fd0d30468f9ee5e09d00526dd24b74dd40b6f4ebd9c4d0cb06b355655fd61672"
+      "sha256": "2ebb0c7b204b74d1834a3d051a101444ae1a084b0a44d1ac17391b96d66addb8"
     },
     ".release/verify.py": {
       "mode": 420,
@@ -18,7 +18,7 @@
     },
     "package.json": {
       "mode": 420,
-      "sha256": "4ca4eb264e030da20c9d1f1f24fdef0adee7c74269aa3f5b05b5ccafce1e13f5"
+      "sha256": "ccb383c4f5e3761e3cacf8c96eeb15674fb0120b27833ceb8d0c0778db0aab58"
     },
     "plugin/.claude-plugin/plugin.json": {
       "mode": 420,
@@ -114,11 +114,15 @@
     },
     "src/markdown.js": {
       "mode": 420,
-      "sha256": "bef489cde09972718e05bc70636654874297c4d1d915dc5a97ff6f41faa9f47b"
+      "sha256": "4468cde268bcafe1b1e435b1d54c84bceef2ae5694b40f7d50be538456361285"
     },
     "src/mcp.js": {
       "mode": 420,
       "sha256": "2ec5b906c1299eac8a8fbd5f52247e7b80f3f0b568aec9b7258749485f4397a5"
+    },
+    "src/note-check.js": {
+      "mode": 420,
+      "sha256": "4622ee67beb31563becfb4888f3b37d936aa32cef243c0ed8bc068f874b6bf8c"
     },
     "src/observe.js": {
       "mode": 420,
@@ -162,7 +166,7 @@
     },
     "src/study.js": {
       "mode": 420,
-      "sha256": "a9bd9dd79a795d2dfc1bc969ffa7a4be84df3a5de86d8a3eff101caf426e6d5b"
+      "sha256": "fe74898af92c6a59a2751bdf1c6d2658ec0cd9b5aeab3d067602e04eeb311087"
     },
     "src/tabs.js": {
       "mode": 420,
@@ -200,12 +204,12 @@
   "release": {
     "cli": {
       "contract_identity": "api-sha256:2a03ddb2a3301e5918c2bfac6e8cdf217db34bd56309817064be51fbb6edfa48;run-wire-sha256:6cac7e6b6514f8b7851582e022574f20ea104da610e434787e5a30b23d335799",
-      "integrity": "sha512-Jigp13oDw1iQ0Pnc8icCpwMUDak6fSLuJxJjR5O/PaWReAgqVDVv1c0b3Yo41hu1qaXASziHC3Tgq9i3t561bw==",
+      "integrity": "sha512-Oyhcbyw2m2rhimNL9hjhUzHf/HweBcnoviB2zDZ80+Y90VnXsqWbJ9vj9REvb7h9Rae8BNkMaV/rF7gadF+aEw==",
       "package": "@vecteur/cli",
-      "version": "0.18.11"
+      "version": "0.18.12"
     },
     "schema": "release-cli.v1",
-    "tag": "v8.7.1"
+    "tag": "v8.9.0"
   },
   "tracked": [
     ".github/workflows/release.yml",
@@ -239,6 +243,7 @@
     "src/localfiles.js",
     "src/markdown.js",
     "src/mcp.js",
+    "src/note-check.js",
     "src/observe.js",
     "src/observed.js",
     "src/preferences.js",
