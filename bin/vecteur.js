@@ -292,13 +292,13 @@ async function main() {
   else if (command.kind === "run_start") {
     const projectId = await resolveRunProject(client, command.projectId);
     value = await client.runStartLocal(projectId, command.ask, { requestKey: command.requestKey,
-      parentStateHash: command.parent, paths: command.paths });
+      parentStateHash: command.parent, paths: command.paths, part: command.part });
     process.stdout.write(canonicalJson(value));
     return;
   }
   else if (command.kind === "run_submit") {
     renderOptions = { projectId: await resolveRunProject(client, command.projectId) };
-    value = await client.runSubmit(renderOptions.projectId, command.ask, onEvent, undefined, command.parent);
+    value = await client.runSubmit(renderOptions.projectId, command.ask, onEvent, undefined, command.parent, undefined, { part: command.part });
   } else if (command.kind === "run_get") value = await client.runGet(command.id);
   else value = await client.runEvents(command.id, onEvent);
   if (command.json) { process.stdout.write(canonicalJson(value)); return; }

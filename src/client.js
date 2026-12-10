@@ -560,7 +560,9 @@ export class VecteurClient {
         && Array.isArray(w.arguments) && w.arguments.every(a => a && /^[A-Za-z0-9_]+$/.test(a.name) && text(a.description))
         // v8.7: the roles a use case serves, its icon, summary and data line; an older origin serves none of them.
         && (w.roles === undefined || (Array.isArray(w.roles) && w.roles.every(text)))
-        && [w.icon, w.summary, w.data].every(v => v === undefined || text(v)));
+        && [w.icon, w.summary, w.data].every(v => v === undefined || text(v))
+        // v9 (`vecteur.workflows.v2`): a quick ask or one offered on parts of the System; an older origin serves neither.
+        && [undefined, "quick", "system"].includes(w.kind) && (w.places === undefined || (Array.isArray(w.places) && w.places.every(text))));
     if (!valid) throw new CliError("workflows_invalid", "Server returned malformed workflow data");
     return value;
   }
@@ -849,8 +851,9 @@ export class VecteurClient {
   }
 
   /** One bounded admission. Callers own the key; neither timeout nor conflict generates another. */
-  /** `workflow`: the use case the ask was filled from, named on the Run (spec §4.4); never on a review. */
-  async runStart(projectId, ask, { requestKey, parentStateHash, attachments, selections, depth, modelChoice, workflow, review, signal } = {}) {
+  /** `workflow`: the use case the ask was filled from, named on the Run (spec §4.4); never on a review. `part`: the part
+   * of the Project's System the ask is made from (v9.0, S1), where the values it states land. */
+  async runStart(projectId, ask, { requestKey, parentStateHash, attachments, selections, depth, modelChoice, workflow, part, review, signal } = {}) {
     let parent = parentStateHash;
     try {
       if (!isRequestKey(requestKey)) throw new CliError("request_key_invalid", "request_key must be 8–64 letters, digits, _ or -");
@@ -871,7 +874,7 @@ export class VecteurClient {
       const body = review ? { ask, review: true, parent_state_hash: parent } : { ask, ...material, parent_state_hash: parent, ui_context: null,
         ...(depth === undefined ? {} : { depth }),
         ...(modelChoice === undefined ? {} : { model_choice: modelChoice }),
-        ...(workflow === undefined ? {} : { workflow }) };
+        ...(workflow === undefined ? {} : { workflow }), ...(part === undefined ? {} : { part }) };
       return await withAdmissionLock(() => this.#startAdmission(projectId, body, requestKey, signal), this.localEnv ?? process.env);
     } catch (error) { throw this.#startFailure(error, requestKey, parent); }
   }
@@ -905,14 +908,14 @@ export class VecteurClient {
   }
 
   /** CLI-only request freezing. The immutable file owns retries; no file read/selection occurs on reuse. */
-  async runStartLocal(projectId, ask, { requestKey, parentStateHash, paths = [], cwd = process.cwd(), signal } = {}) {
+  async runStartLocal(projectId, ask, { requestKey, parentStateHash, paths = [], part, cwd = process.cwd(), signal } = {}) {
     const env = this.localEnv ?? process.env;
     let parent = parentStateHash;
     try {
       if (!isRequestKey(requestKey)) throw new CliError("request_key_invalid", "request_key must be 8–64 letters, digits, _ or -");
       if (parent !== undefined && parent !== null && !isStateHash(parent)) throw new CliError("parent_invalid", "Expected a state hash or null");
-      const intent = { origin: this.config.origin, project_id: projectId, ask,
-        parent_state_hash: parent ?? null, paths: [...new Set(paths.map(path => resolve(cwd, path)))].sort() };
+      const intent = { origin: this.config.origin, project_id: projectId, ask, parent_state_hash: parent ?? null,
+        paths: [...new Set(paths.map(path => resolve(cwd, path)))].sort(), ...(part === undefined ? {} : { part }) };
       const file = join(dirname(credentialsPath(env)), `request-${createHash("sha256").update(requestKey).digest("hex")}.json`);
       return await withAdmissionLock(async () => {
         // Convenience deliberately does not recover a body from disk or guess a Run from history.
@@ -934,7 +937,7 @@ export class VecteurClient {
           throw new CliError("admission_unresolved", "No frozen request file is available; reconcile this key through Project history");
         }
         const selections = paths.length ? await selectInvocationFiles(this, projectId, paths, { cwd, env, signal }) : undefined;
-        const body = { ask, ...submissionMaterial(selections), parent_state_hash: parent, ui_context: null };
+        const body = { ask, ...submissionMaterial(selections), parent_state_hash: parent, ui_context: null, ...(part === undefined ? {} : { part }) };
         if (parentStateHash !== undefined) {
           // writeStore fsyncs complete 0600 bytes; link publishes without replacing an existing key.
           const temporary = `${file}.${randomUUID()}.tmp`;
@@ -955,8 +958,8 @@ export class VecteurClient {
   }
 
   /** The blocking door: admit, follow to the terminal, return the record. */
-  async runSubmit(projectId, ask, onEvent = null, signal = undefined, parentStateHash = undefined, selections = undefined, { modelChoice, workflow } = {}) {
-    const value = await this.runStart(projectId, ask, { requestKey: randomUUID(), parentStateHash, selections, modelChoice, workflow, signal });
+  async runSubmit(projectId, ask, onEvent = null, signal = undefined, parentStateHash = undefined, selections = undefined, { modelChoice, workflow, part } = {}) {
+    const value = await this.runStart(projectId, ask, { requestKey: randomUUID(), parentStateHash, selections, modelChoice, workflow, part, signal });
     try { return await this.runEvents(value.run_id, onEvent, signal); }
     catch (error) { throw admittedFailure(error, value.run_id); }
   }

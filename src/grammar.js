@@ -39,6 +39,7 @@ export const ADVANCED = `Advanced: scripts and the cloud API
   project list | project create <name> [--workspace <name-or-id>] | project use <name-or-id> | project get <id>
   run submit [--project <id>] --ask <prompt> [--parent <state-hash>]   continues the Project's head; --parent admits it only if that is still the head
   run submit --no-wait --request-key K [--parent H|none] [--attach PATH…] --project ID --ask ASK --json
+  run submit … --part <id>   the part of the Project's System the ask is made from (power, launch-loads, s2-power); its values land there
   run get <id> | run events <id> | run export <id> [--output <dir>] [--project <id>]
   artifact get <id> [--output <path>] [--project <id>]
   workflow list | workflow show <id>
@@ -63,7 +64,7 @@ export const ENGINE_VERBS = new Set(["check", "init", "what-if", "view", "log", 
 const ENGINE_SYNC_FLAGS = new Set(["--dry-run", "--dry", "--validate-only", "--exit-code"]);
 const OWN_VERBS = new Set(["login", "logout", "whoami", "sync", "doctor", "update", "setup", "project", "workflow", "run", "artifact", "mcp"]);
 const VALUED = new Set(["-C", "--agent", "-m", "--model", "--output-format", "--timeout", "--origin", "--project", "--ask", "-a",
-  "--workspace", "--output", "--parent", "--request-key"]);
+  "--workspace", "--output", "--parent", "--request-key", "--part"]);
 const SENT_NOTHING = "Vecteur Cloud no longer takes a folder back; nothing was sent.";
 
 /** For one release (v8.2 row 2e), what a verb that left says instead: `{kind: "moved", verb, engine}` names the engine's
@@ -284,16 +285,17 @@ function parseVerb(argv) {
   const workspace = takeOption("--workspace");
   const output = takeOption("--output");
   const parent = takeOption("--parent");
-  const noWait = takeFlag("--no-wait"), requestKey = takeOption("--request-key");
+  const noWait = takeFlag("--no-wait"), requestKey = takeOption("--request-key"), part = takeOption("--part");
   if (parent !== undefined && (!(isStateHash(parent) || noWait && parent === "none") || args[0] !== "run" || args[1] !== "submit")) {
     throw usage();
   }
+  if (part !== undefined && (!/^[a-z0-9_-]{1,64}$/.test(part) || args[0] !== "run" || args[1] !== "submit")) throw usage();
   if (args.some((arg) => typeof arg === "string" && arg.startsWith("-"))) throw usage();
   if (noWait || requestKey !== undefined || paths.length) {
     const common = !noBrowser && !checkUpdate && !yes && !local && workspace === undefined && output === undefined;
     if (common && args.length === 2 && args[0] === "run" && args[1] === "submit" && noWait && value(ask)) {
       if (!isRequestKey(requestKey)) throw new CliError("request_key_invalid", "--request-key requires 8–64 letters, digits, _ or -");
-      return { kind: "run_start", projectId, ask, requestKey, parent: parent === "none" ? null : parent, paths, origin, json };
+      return { kind: "run_start", projectId, ask, requestKey, parent: parent === "none" ? null : parent, paths, part, origin, json };
     }
     throw usage();
   }
@@ -328,7 +330,7 @@ function parseVerb(argv) {
   }
   if (args.length === 2 && args[0] === "run" && args[1] === "submit"
       && (projectId === undefined || value(projectId)) && value(ask) && output === undefined) {
-    return { kind: "run_submit", projectId, ask, parent, origin, json };
+    return { kind: "run_submit", projectId, ask, parent, part, origin, json };
   }
   if (args.length === 3 && args[0] === "run" && ["get", "events"].includes(args[1]) && value(args[2]) && plain) {
     return { kind: `run_${args[1]}`, id: args[2], origin, json };

@@ -234,7 +234,8 @@ const roleWords = role => { const words = plainLine(role).replace(/_/g, " ").rep
 
 export function humanWorkflows(workflows) {
   return workflows.length ? workflows.map(w => `${plainLine(w.id)} · ${plainLine(w.name)} · ${plainLine(w.description)}\n`
-    + (w.roles?.length ? `  Roles: ${w.roles.map(roleWords).join(", ")}\n` : "")).join("")
+    + (w.roles?.length ? `  Roles: ${w.roles.map(roleWords).join(", ")}\n` : "")
+    + (w.kind === "system" ? `  Offered on: ${(w.places ?? []).map(p => p === "*" ? "any part" : plainLine(p)).join(", ")}\n` : "")).join("")
     : "No workflows.\n";
 }
 
