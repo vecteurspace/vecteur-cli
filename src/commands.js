@@ -90,7 +90,7 @@ add("workflow", "List the guided workflows, or start a draft from one", async (s
   // The blanks this draft may still hold: a send with one left is held here, before any upload or Project is made.
   s.blanks = data.flatMap(item => item.arguments.map(argument => `[${argument.description}]`));
   // The next send names this use case (`workflow`), edited or not; a send, /clear or another card drops it.
-  s.setDraft(scaffold(workflow)); s.workflow = workflow.id; s.message(humanWorkflow(workflow, false).trimEnd());
+  s.draftPlaced(scaffold(workflow)); s.workflow = workflow.id; s.message(humanWorkflow(workflow, false).trimEnd());
 }, { argument: "[id]" });
 add("link", "Link an existing Project to this folder", s => s.link(), { requires: "login" });
 add("unlink", "Remove this folder's Project binding", async s => {

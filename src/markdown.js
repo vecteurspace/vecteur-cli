@@ -71,7 +71,10 @@ export function leadSentence(inline) {
     }
     return worded(inline) && inlinePlain(inline).trim().length <= LEAD_LIMIT ? { lead: inline, rest: [] } : null;
 }
-const INLINE_PATTERN = /(!\[[^\]]*\]\([^)\s]+\)|`[^`]+`|\[[^\]\n]+\]\([^)\s]+\)|\*\*[^*]+\*\*|\*[^*]+\*|\$[A-Za-z_][A-Za-z0-9_.]*\$)/g;
+const WEB_URL = /https?:\/\/(?:[^\s<>"'`{}|\\^[\]()]|\([^\s<>"'`{}|\\^[\]()]*\))+/gi;
+const URL_TAIL = /[.,;:!?]+$/;
+export const webUrls = (text) => [...text.matchAll(WEB_URL)].map((found) => found[0].replace(URL_TAIL, ''));
+const INLINE_PATTERN = new RegExp(`(!\\[[^\\]]*\\]\\([^)\\s]+\\)|\`[^\`]+\`|\\[[^\\]\\n]+\\]\\([^)\\s]+\\)|\\*\\*[^*]+\\*\\*|\\*[^*]+\\*|\\$[A-Za-z_][A-Za-z0-9_.]*\\$|${WEB_URL.source})`, 'gi');
 const LINK_TOKEN = /^\[([^\]\n]+)\]\(([^)\s]+)\)$/;
 const IMAGE_TOKEN = /^!\[([^\]]*)\]\(([^)\s]+)\)$/;
 const ESCAPE_SPLIT = /\\([*`$])/g;
@@ -130,6 +133,11 @@ export function parseInline(text) {
                 out.push({ kind: 'image', text: image[1], href: image[2] });
             else if (link)
                 out.push({ kind: 'link', text: link[1], href: link[2] });
+            else if (/^https?:/i.test(token)) {
+                const href = token.replace(URL_TAIL, '');
+                out.push({ kind: 'link', text: href, href });
+                pushText(out, token.slice(href.length));
+            }
             else if (token.startsWith('**'))
                 out.push({ kind: 'strong', text: token.slice(2, -2) });
             else if (token.startsWith('$'))

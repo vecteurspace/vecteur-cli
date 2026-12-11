@@ -299,28 +299,29 @@ const stateOf = (verify, id) => {
 };
 
 /** Whose the limit of a Study's requirement row is, with the limit a person stands behind (O8; ACC92 M1): the row's value in
- * the System read with it, bound as the web binds it (`studyLimit`, frontend/src/run/system.ts): by its sheet's digest, else
- * by the newest number read at the row in a file of the same path. `limit_set_by` is the row's own limit's: `member`
- * (confirmed on the System, a strict limit as its inclusive form: the door has no other, as in the web's `limitAsk`; the one way a person is credited, since an ask can hold somebody else's list), `study` (nobody confirmed it; it may be the engineer's own demand), `unknown` where the System read holds
- * no such row, or is laid (Mine, Team: a laid tree carries no specification). The specification is the System's: its verdict is null, `lapsed` saying why, when it can no longer be judged;
- * `was`, what the row read when the member confirmed it, where it reads otherwise now (ACC96 M2); `disputed_as`, the number a disputing Verify checked, where that is not the row's own. */
+ * the System read with it, bound as the web binds it (`studyLimit`, frontend/src/run/system.ts): at its id, or its id and design where the id
+ * stands under several, by its sheet's digest, else by the newest number read there in a file of the same path. `limit_set_by` is the row's own limit's: `member`
+ * (confirmed on the System, a strict limit as its inclusive form: the door has no other, as in the web's `limitAsk`; the one way a person is credited, since an ask can hold somebody else's list), `study` (nobody confirmed it; it may be the engineer's own demand), null where the row states none, `unknown` where the System read holds
+ * no such row, or is laid (Mine, Team: a laid tree carries no specification). The specification is the System's: its verdict is null, `lapsed` saying why, when it can no longer be judged (`not_assessed`, `fails`: the row's own newest word, the limit the member's all the same);
+ * `was`, what the row read when the member confirmed it, where it reads otherwise now (ACC96 M2); `limit_was`, the study's own limit then, where it has moved since (J1 F1; null: it stated none); `limit_stated`, the study's own limit today where the one judged is another (REVIEW97 M1); `disputed_as`, the number a disputing Verify checked, where that is not the row's own. */
 function limitOf(found, sheet, row) {
-  if (!figureOf(row.limit)) return { limit_set_by: null, specification: null };
-  const { record } = found ?? {}, none = { limit_set_by: "unknown", specification: null };
+  const by = whose => figureOf(row.limit) ? whose : null;
+  const { record } = found ?? {}, none = { limit_set_by: by("unknown"), specification: null };
   if (!record || !sheet) return none;
   const ids = has => new Set(record.files.filter(has).map(f => f.id));
   const own = ids(f => f.digest === `sha256:${sheet}`), paths = record.files.filter(f => own.has(f.id)).flatMap(f => f.paths), same = ids(f => f.paths.some(p => paths.includes(p)));
-  const versions = v => v.statements.flatMap(s => s.versions), time = x => Date.parse(x.as_of), at = (x, files) => x.place === row.id && files.has(x.file);
+  const versions = v => v.statements.flatMap(s => s.versions), time = x => Date.parse(x.as_of);
   const newest = v => versions(v).reduce((a, b) => (time(b) - time(a) || Date.parse(b.learned) - Date.parse(a.learned)) > 0 ? b : a);
-  const value = record.values.find(v => versions(v).some(x => at(x, own)))
-    ?? record.values.filter(v => at(newest(v), same)).sort((a, b) => time(newest(b)) - time(newest(a)))[0];
+  const rows = record.values.filter(v => v.kind === "requirement"), places = [`${row.id}, ${(row.design ?? "").trim().replace(/\s+/g, " ")}`, String(row.id)], at = (x, files) => places.includes(x.place) && files.has(x.file);
+  const value = rows.find(v => versions(v).some(x => at(x, own))) ?? rows.filter(v => at(newest(v), same)).sort((a, b) => time(newest(b)) - time(newest(a)))[0];
   if (!value) return none;
-  const spec = (record.specifications ?? []).find(s => s.value === value.id);
-  if (!spec) return found.tree.view === "project" ? { limit_set_by: "study", specification: null } : none;
-  const { value: n, unit, sense } = spec.limit;
-  return { limit_set_by: !spec.lapsed && n === row.limit.n && sense[0] === row.sense?.[0] ? "member" : "study", specification: { limit: { value: n, unit: unitOf(unit) }, sense,
+  const spec = (record.specifications ?? []).find(s => s.value === value.id), read = versions(value).findLast(x => at(x, own)) ?? newest(value);
+  if (row.achieved && read.value !== row.achieved.n && !spec?.lapsed) return none;      // an id on two rows of one design: the record holds the first
+  if (!spec) return found.tree.view === "project" ? { limit_set_by: by("study"), specification: null } : none;
+  const { value: n, unit, sense } = spec.limit, stands = !spec.lapsed || ["not_assessed", "fails"].includes(spec.lapsed.why) && !spec.lapsed.was, bound = l => l ? { value: l.value, unit: unitOf(unit), sense: l.sense } : null;
+  return { limit_set_by: by(stands && n === row.limit?.n && sense[0] === row.sense?.[0] ? "member" : "study"), specification: { limit: { value: n, unit: unitOf(unit) }, sense,
     verdict: spec.lapsed ? null : spec.met ? "met" : "not_met", room: spec.lapsed ? null : spec.room, disputed: !!spec.disputes?.length, lapsed: spec.lapsed?.why ?? null,
-    was: quotedOrNull(spec.lapsed?.was, "model"), disputed_as: quotedOrNull(spec.disputes?.filter(x => x.as).at(-1)?.as, "model") } };
+    was: quotedOrNull(spec.lapsed?.was, "model"), limit_was: bound(spec.lapsed?.from), limit_stated: bound(spec.stated), disputed_as: quotedOrNull(spec.disputes?.filter(x => x.as).at(-1)?.as, "model") } };
 }
 
 /** The agent's own word on its row: plain only against a limit a member confirmed; else its name says so (`its_assumed_limit`: nobody confirmed it). */

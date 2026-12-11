@@ -26,3 +26,15 @@ export function choicesLines(record) {
 
 /** The sentence a card's end says when it holds no record (failed, cancelled), or `null` when there is a record. */
 export const unmade = value => (value?.record ? null : CHOICES_WORDS.unmade);
+
+const URL_RUN = /https?:\/\/\S+/gi;
+const PLACED_CHARS = 65_536;
+/** The `placed` texts of a send (read door R6): the URLs of the texts the product put in the prompt, as one text; over
+ * PLACED_CHARS, the ask's own URLs instead (fails closed: the runner then takes none from the ask). The web composer's
+ * `placedUrls` (frontend/src/run/compose.ts) is the same rule. */
+export function placedUrls(texts, ask) {
+  const urls = [...new Set(texts.flatMap(text => text.match(URL_RUN) ?? []))];
+  if (!urls.length) return [];
+  const joined = urls.join("\n");
+  return [joined.length <= PLACED_CHARS ? joined : (ask.match(URL_RUN) ?? []).join("\n").slice(0, PLACED_CHARS)];
+}

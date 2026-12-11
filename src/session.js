@@ -17,7 +17,7 @@ import { OWNER_WORDED } from "./client.js";
 import { attachmentName } from "./exchange.js";
 import { openBrowser } from "./browser.js";
 import { REVIEW_ASK, VERIFY_WORDS, carriedSheetWords, reviewAt, reviewEstimate, sheetOf, verifyLines } from "./verify.js";
-import { CHOICES_WORDS, choicesLines, choicesRefusal, draftOf, unmade } from "./choices.js";
+import { CHOICES_WORDS, choicesLines, choicesRefusal, draftOf, placedUrls, unmade } from "./choices.js";
 
 export const NEW_FOLDER = "New folder — send an ask or /link an existing Project";
 const AUTH_ERRORS = new Set(["pat_expired", "pat_invalid", "pat_revoked"]);
@@ -35,6 +35,9 @@ export class Session extends EventEmitter {
     this.attachments = []; this.model = model; this.depth = null; this.closed = false; this.busy = false;
     // The use case `/workflow <id>` started this draft from: the next admitted send names it (spec §4.4), then it is dropped.
     this.workflow = null;
+    // Every text the product put in the prompt since the last send (a /choices follow-up, a /workflow scaffold): its URLs
+    // go as `placed`, never as the person's (read door R6; the web composer's `placed`, frontend/src/run/compose.ts).
+    this.placed = [];
     this.followController = null; this.prompt = null; this.generation = 0;
     this.lifecycle = new AbortController();
     this.offline = offline; this.loginGeneration = 0; this.promptGeneration = 0;
@@ -228,7 +231,7 @@ export class Session extends EventEmitter {
     if (previousAccount && previousAccount !== account.id && !(unsigned && transferUnsigned)) {
       clearTimeout(this.draftTimer); this.registry?.saveDraft(this.draft, this.workflow); this.draft = "";
       this.followController?.abort(); this.generation++; this.run = null; this.project = null; this.binding = null; this.attachments = [];
-      this.model = null; this.depth = null; this.projectName = null; this.lastPrintedRun = null; this.workflow = null;
+      this.model = null; this.depth = null; this.projectName = null; this.lastPrintedRun = null; this.workflow = null; this.placed = [];
     }
     this.account = account;
     this.activeCredential = { kind: this.env.VECTEUR_TOKEN ? 'environment' : 'stored', token };
@@ -356,6 +359,12 @@ export class Session extends EventEmitter {
   restoreDraft(id) {
     this.draft = id ? this.registry.selectDraft(id) : this.registry.state().draft;
     this.workflow = this.registry.state().workflow;
+  }
+
+  /** A draft the product wrote, not the person: in the prompt, and its URLs marked as placed. */
+  draftPlaced(text) {
+    if (!this.placed.includes(text)) this.placed.push(text);
+    this.setDraft(text);
   }
 
   setDraft(text) {
@@ -486,6 +495,7 @@ export class Session extends EventEmitter {
           parent_state_hash: newest?.state_hash ?? null, ui_context: { layout: 'folder' },
           ...(selections.length ? { selections } : {}), ...(this.model ? { model_choice: this.model } : {}), ...(this.depth ? { depth: this.depth } : {}),
           ...(this.workflow ? { workflow: this.workflow } : {}),
+          ...(placedUrls(this.placed, text).length ? { placed: placedUrls(this.placed, text) } : {}),
           ...(this.answers ? { interactive: true } : {}) };   // v8.1 row 1i: a person here answers the turn's questions (pipes, print mode and MCP never)
         return this.admitPendingLocked(this.registry.reserveRun(project.id, body, draftRef));
       }, this.env);
@@ -527,7 +537,7 @@ export class Session extends EventEmitter {
     }
     this.registry.finishRunAdmission(pending.key);
     if (this.draft === pending.body.ask) { clearTimeout(this.draftTimer); this.draft = ""; }
-    this.attachments = []; this.workflow = null;
+    this.attachments = []; this.workflow = null; this.placed = [];
     this.message(pending.body.ask, "user");
     this.run = { ...ack, ask: pending.body.ask, ...(pending.body.depth ? { depth: pending.body.depth } : {}), events: [], terminal: "", open: true };
     this.status = "Running"; this.change();
@@ -1084,7 +1094,7 @@ export class Session extends EventEmitter {
       ]);
       if (pick === "none" || this.project !== project) return;
       if (this.draft.trim()) { this.message(CHOICES_WORDS.holds); return; }
-      this.setDraft(draftOf(items[Number(pick)]));
+      this.draftPlaced(draftOf(items[Number(pick)]));
       this.message(CHOICES_WORDS.drafted, "hint");
     });
   }

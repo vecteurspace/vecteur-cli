@@ -35,8 +35,6 @@ export function secondState(number, row) {
         if (a !== null && b !== null && a !== b)
             return { state: 'differs', note: 'The two figures fall on opposite sides of the limit.' };
     }
-    if (row.changes_the_decision)
-        return { state: 'differs', note: '' };
     if (mine.step > sheet.step) {
         return Math.abs(mine.n - sheet.n) <= mine.step / 2 + 1e-9 * mine.step
             ? { state: 'not verified', note: 'It is written more coarsely than the sheet; they agree only after rounding.' }
