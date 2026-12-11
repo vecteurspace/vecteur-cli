@@ -48,7 +48,7 @@ const words = (text) => String(text ?? '').toLowerCase().replace(/[^a-z0-9]+/g, 
 const names = (text, id) => new RegExp(`(^|[^a-z0-9_])${id.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^a-z0-9_])`).test(String(text ?? '').toLowerCase());
 export const requirementKey = (sheet, row) => sheet.requirements.filter(item => item.id === row.id).length > 1 && row.design ? `${row.id}, ${row.design}` : String(row.id);
 export function sheetNumbers(sheet) {
-    const numbers = sheet.deciding.map(row => ({ key: `number:${row.id}`, ids: [String(row.id)], name: String(row.label ?? ''), v: row.v, limit: null }));
+    const numbers = sheet.deciding.map(row => ({ key: `number:${row.id}`, ids: [String(row.id)], name: String(row.label ?? ''), text: String(row.label ?? ''), v: row.v, limit: null }));
     const bound = new Map();
     for (const row of sheet.requirements) {
         if (!row.achieved)
@@ -60,26 +60,45 @@ export function sheetNumbers(sheet) {
         if (printing.length === 1) {
             const into = printing[0];
             into.ids.push(String(row.id));
+            into.text += ` ${row.text ?? ''}`;
             bound.set(into, (bound.get(into) ?? 0) + 1);
             into.limit = bound.get(into) === 1 ? limit : null;
         }
         else
-            numbers.push({ key: `requirement:${requirementKey(sheet, row)}`, ids: [String(row.id)], name: '', v: row.achieved, limit });
+            numbers.push({ key: `requirement:${requirementKey(sheet, row)}`, ids: [String(row.id)], name: '', text: String(row.text ?? ''), v: row.achieved, limit });
     }
     return numbers;
 }
+const called = (item, quantity) => item.ids.some(id => id.length > 1 && names(quantity, id)) || (!!item.name && words(item.name) === words(quantity));
+export const COMMON = new Set(('about above after all also among and any are avec average avg before below beneath best between beyond both budget but can case ' +
+    'cette dans des design did does down during each entre est estimate every figure for from had has have having highest how into its ' +
+    'largest les less leur limit lowest margin max maximum may mean min minimum more most near nominal nor not now off one only other ' +
+    'our out over overall own par per plus pour que qui requirement result same sans selon shall should since smallest some sont sous ' +
+    'study such sur system than that the their them then there these they this those through too total toward two under une until upon ' +
+    'value vers via was were when where which while who why will with within without worst yet').split(' '));
+const telling = (text) => (String(text ?? '').toLowerCase().match(/\p{L}{3,}/gu) ?? []).filter(word => !COMMON.has(word));
+function byFigure(numbers, quantity, unit = '', study = '') {
+    const its = numbers.filter(item => unitOf(unit) && sameUnit(unit, item.v.unit) && figure(study, unit)?.n === (sheetFigure(item.v)?.n ?? NaN));
+    const rest = numbers.filter(item => item !== its[0]);
+    if (its.length !== 1 || rest.some(item => called(item, quantity)))
+        return null;
+    const own = telling(its[0].text), others = new Set(rest.flatMap(item => telling(item.text)));
+    return called(its[0], quantity) || telling(quantity).some(word => own.includes(word) && !others.has(word)) ? its[0] : null;
+}
 export function bindRow(numbers, quantity, unit, id, study) {
-    if (id !== undefined) {
-        const named = typeof id === 'string' ? numbers.filter(item => item.ids.includes(id.trim())) : [];
+    if (typeof id === 'string') {
+        const named = numbers.filter(item => item.ids.includes(id.trim()));
         const its = named.length > 1 ? named.filter(item => unit !== undefined && study !== undefined && sameUnit(unit, item.v.unit) && !!figure(study, item.v.unit)
             && secondState({ ...item, limit: null }, { unit, mine: study }).state !== 'differs') : named;
         return its.length === 1 ? its[0] : null;
     }
+    if (id === null)
+        return byFigure(numbers, quantity, unit, study);
     const byId = numbers.filter(item => item.ids.some(id => id.length > 1 && names(quantity, id)));
     if (byId.length)
         return byId.length === 1 ? byId[0] : null;
     const byName = numbers.filter(item => item.name && words(item.name) === words(quantity) && (unit === undefined || sameUnit(unit, item.v.unit)));
-    return byName.length === 1 ? byName[0] : null;
+    return byName.length === 1 ? byName[0] : byFigure(numbers, quantity, unit, study);
 }
 export const numberOf = (numbers, row) => {
     const named = numbers.filter(item => item.ids.includes(String(row.id)));
@@ -94,8 +113,9 @@ export function verifyRule(numbers, reviews) {
         for (const row of review.findings.recomputed) {
             const number = bindRow(numbers, row.quantity, row.unit, row.id, row.study);
             if (!number) {
-                const its = { key: '', ids: [], name: '', v: { n: Number(row.study), unit: row.unit, t: String(row.study) }, limit: null };
-                others.push({ quantity: row.quantity, at: review.at, second: String(row.mine), study: String(row.study), unit: row.unit, why: row.why, disputes: row.changes_the_decision === true && secondState(its, row).state === 'differs' });
+                const its = { key: '', ids: [], name: '', text: '', v: { n: Number(row.study), unit: row.unit, t: String(row.study) }, limit: null };
+                const differs = secondState(its, row).state === 'differs';
+                others.push({ quantity: row.quantity, at: review.at, second: String(row.mine), study: String(row.study), unit: row.unit, why: row.why, differs, disputes: differs && row.changes_the_decision === true });
                 continue;
             }
             const { state, note } = secondState(number, row);
@@ -106,7 +126,7 @@ export function verifyRule(numbers, reviews) {
             if (number)
                 reasons.set(number.key, [...reasons.get(number.key) ?? [], row.reason]);
             else
-                others.push({ quantity: row.quantity, at: review.at, second: null, study: null, unit: '', why: row.reason, disputes: false });
+                others.push({ quantity: row.quantity, at: review.at, second: null, study: null, unit: '', why: row.reason, differs: false, disputes: false });
         }
     }
     const rows = numbers.map(number => {
@@ -121,7 +141,8 @@ export function verifyRule(numbers, reviews) {
     return { rows, others, counts, stopped: reviews[reviews.length - 1].stopped, set_aside };
 }
 export const setAsideSentence = (n) => !n ? '' : n === 1 ? 'One row of the second computation could not be read and is not shown.' : `${n} rows of the second computation could not be read and are not shown.`;
-export const disputeWords = (study) => `the study gives ${study}; by its account this changes the decision`;
+export const readWords = (study) => `, when it read ${study}`;
+export const DISPUTED = '; by its account this changes the decision';
 export function verifySentence(counts, others = []) {
     const n = others.filter(item => item.disputes).length;
     const more = !n ? '' : n === 1 ? 'One more of its figures is not the study’s, and by its account changes the decision.' : `${n} more of its figures are not the study’s, and by its account change the decision.`;
