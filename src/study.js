@@ -215,7 +215,7 @@ export async function pull(client, projectId, into, env = process.env) {
       written[path] = sha256(bytes);
     }
     system = { path: join(target, SYSTEM_PAGE), pages: Object.keys(state.texts).length - 1, tree: state.tree.tree, view: state.tree.view,
-      as_of_run: state.tree.projects[0].as_of_run, rebuilding: state.tree.rebuilding };
+      as_of_run: state.tree.projects[0].as_of_run, rebuilding: state.tree.rebuilding, ...state.outgrown ? { outgrown: state.outgrown } : {} };
   }
   // The run note: Vecteur's files (in `written`), never over a file of the Project's or of the take-away's own.
   let takeAway;

@@ -281,7 +281,8 @@ async function main() {
       + value.left_out.map(row => `  left out: ${row.path} (${row.reason})\n`).join("")
       + (since ? `  since you last took it: ${since.changed.length} changed, ${since.deleted.length} deleted by the team\n` : "")
       + (!value.system_state ? "" : value.system_state.path ? `  SYSTEM-STATE.md and ${value.system_state.pages} part page${value.system_state.pages === 1 ? "" : "s"} in system-state/: `
-        + `the Project's System, for your agent${value.system_state.rebuilding ? " (being rebuilt: this is the record built before it)" : ""}\n`
+        + `the Project's System, for your agent${value.system_state.outgrown ? ` (the System of ${value.system_state.outgrown}: what was added since holds more numbers than a System can)`
+          : value.system_state.rebuilding ? " (being rebuilt: this is the record built before it)" : ""}\n`
         : `  System pages not written: ${value.system_state.reason}\n`)
       + (!value.take_away ? "" : value.take_away.reason ? `  run note not written: ${value.take_away.reason}\n`
         : value.take_away.written.map(path => `  ${path}: how to run the study on your computer\n`).join("")

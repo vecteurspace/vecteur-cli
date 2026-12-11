@@ -597,7 +597,8 @@ export class Session extends EventEmitter {
    * v8.1 row 1i: a question the running turn asks (a `tool_call` with `ask`) is put to this session as a prompt; a
    * stored result of that call (answered on the web first, or closed at its time) withdraws the prompt, so nothing is
    * asked twice. Numbers pick the offered choices, d (or nothing) leaves it to the agent, anything else is the answer in
-   * the engineer's words. The runner decides whether this member may answer (only the one who asked the Run).
+   * the engineer's words, sent as the web sends them (frontend/src/run/asking.ts `replyOf`): each after its question, and
+   * the sentence for those left, without which the runner refuses a card answered in part. The runner decides whether this member may answer (only the one who asked the Run).
    */
   question(run, event) {
     if (event.kind === "tool_result" && this.prompt?.call === event.payload?.call_id) { this.cancelPrompt(); return; }
@@ -612,24 +613,27 @@ export class Session extends EventEmitter {
   async answerQuestion(run, callId, ask) {
     const until = new Date(ask.until * 1000);
     const clock = `${String(until.getHours()).padStart(2, "0")}:${String(until.getMinutes()).padStart(2, "0")}`;
-    const answers = {}; const texts = [];
+    const answers = {}; const typed = []; let left = 0;
     for (const item of ask.questions) {
       const options = item.options.map((option, at) => `${at + 1}. ${option.label}${option.description ? ` — ${option.description}` : ""}`);
       const title = `${item.question}\n${options.join("\n")}\nEnter ${item.multiple ? "numbers separated by commas" : "a number"}, your own words, or d to decide for me. Waits until ${clock}.`;
       const reply = String(await this.choose(title, [], { typed: true, call: callId })).trim();
       if (!reply || reply.toLowerCase() === "d") {
         if (ask.questions.length === 1) return this.client.runAnswer(run.run_id, callId, { choice: "decline" });
-        continue;
+        left += 1; continue;
       }
       const picked = reply.split(/[\s,]+/).map(Number);
       if (picked.every(at => Number.isInteger(at) && at >= 1 && at <= item.options.length) && new Set(picked).size === picked.length
           && (item.multiple || picked.length === 1)) {
         const labels = picked.map(at => item.options[at - 1].label);
         answers[item.question] = item.multiple ? labels : labels[0];
-      } else texts.push(ask.questions.length === 1 ? reply : `${item.header ?? item.question} ${reply}`);
+      } else typed.push([item.question, reply]);
     }
-    if (!Object.keys(answers).length && !texts.length) return this.client.runAnswer(run.run_id, callId, { choice: "decline" });
-    return this.client.runAnswer(run.run_id, callId, { choice: "answer", ...(Object.keys(answers).length ? { answers } : {}), ...(texts.length ? { text: texts.join("; ") } : {}) });
+    const picks = Object.keys(answers).length;
+    if (!picks && !typed.length) return this.client.runAnswer(run.run_id, callId, { choice: "decline" });
+    const text = typed.length === 1 && !left && picks === ask.questions.length - 1 ? typed[0][1]
+      : [...typed.map(([question, words]) => `"${question}": ${words}`), ...(left ? ["Decide the rest for me."] : [])].join("\n");
+    return this.client.runAnswer(run.run_id, callId, { choice: "answer", ...(picks ? { answers } : {}), ...(text ? { text } : {}) });
   }
 
   attach(path) { return this.transition(() => this.selectAttachment(path)); }

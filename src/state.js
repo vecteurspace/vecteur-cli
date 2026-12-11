@@ -58,6 +58,8 @@ export async function newestStudy(client, projectId, page, signal) {
 // sysstate's (`sysstate/texts.py`), the "since you last looked" line included, with only the renderer's person tokens
 // replaced from the answer's people (S7). Nothing here reaches a cloud turn (D-355 (5)).
 export const SYSTEM_PAGE = "SYSTEM-STATE.md";
+/** `sysstate.record.BY_MODEL`: the `placed.why` of a study's row a model placed. */
+const BY_MODEL = "Placed from the study's own words, by a model.";
 export const SYSTEM_PAGES = "system-state";                 // one `<part id>.md` per part the index names
 export const SYSTEM_MAX_BYTES = 48 * 1024;                  // the tool's `system`, at most (its description says it)
 const TEXT_MAX_BYTES = 2_000 * 4;                           // bar AL: a text is at most 2,000 tokens of ceil(UTF-8 bytes / 4)
@@ -72,8 +74,17 @@ export const SYSTEM_WORDS = {
   rebuilding: "The System is being rebuilt; this is the record built before it.",
   building: "The System is being built; ask again in a few seconds.",
   none: "This Project has no System yet: a completed turn builds it.",
+  large: "This Project has no System: its files hold more numbers than a System can. The studies and the files are whole.",
   unavailable: "The System is unavailable or being rebuilt",
 };
+
+/** The day of a System its Project outgrew ("3 Dec 2026", else "an earlier turn"); null for any other: the pages' test and `vecteur sync`'s (ACC910 F1). */
+const outgrown = ({ moments }, { rebuilding, projects: [own] }, at = moments.find(m => m.run === own.as_of_run)?.time) => !rebuilding || !own.laid || own.why !== "budget" ? null
+  : at ? new Date(at).toUTCString().slice(5, 16).replace(/^0/, "") : "an earlier turn";
+/** What a record that is not the Project's now says of itself, at the top of each page and in the tool's answer; null for one that is. */
+const aged = (record, tree, day = outgrown(record, tree)) => !tree.rebuilding ? null : !day ? SYSTEM_WORDS.rebuilding
+  : `This is the System of ${day}: what was added since holds more numbers than a System can. The studies and the files are whole.`;
+const absence = tree => tree.rebuilding ? "building" : tree.projects[0].why === "budget" ? "large" : "none";
 
 /** Text sysstate wrote from the Project's files, as data: terminal escapes and controls other than line breaks and
  * tabs removed, lines kept (a page is Markdown), never cut (S7 bounds it). */
@@ -164,8 +175,9 @@ export async function systemPages(client, projectId, signal) {
   catch (error) { return { unread: `the System could not be read (${error?.name || "error"})` }; }
   if (!found) return null;
   if (found.unread) return { unread: `${SYSTEM_WORDS.unavailable}: ${found.unread}` };
-  if (!found.record) return { unread: found.tree.rebuilding ? SYSTEM_WORDS.building : SYSTEM_WORDS.none };
-  return { tree: found.tree, texts: systemTexts(found.record, found.tree) };
+  if (!found.record) return { unread: SYSTEM_WORDS[absence(found.tree)] };
+  const said = aged(found.record, found.tree), texts = systemTexts(found.record, found.tree);
+  return { tree: found.tree, outgrown: outgrown(found.record, found.tree), texts: said ? Object.fromEntries(Object.entries(texts).map(([path, text]) => [path, `${said}\n\n${text}`])) : texts };
 }
 
 /** A bare ISO date is that whole day (UTC); a time is itself. */
@@ -186,9 +198,9 @@ export function systemProjection(found, { part = null, asOf = null, asOfTurn = n
   const { tree } = found, own = tree.projects[0].id;
   const out = { tree: tree.tree, view: tree.view, team_side: tree.team_side, as_of_run: tree.projects[0].as_of_run, rebuilding: tree.rebuilding };
   if (found.unread) return { ...out, state: "unavailable", sentence: `${SYSTEM_WORDS.unavailable}: ${found.unread}.` };
-  if (!found.record) return { ...out, state: tree.rebuilding ? "building" : "none", sentence: tree.rebuilding ? SYSTEM_WORDS.building : SYSTEM_WORDS.none };
+  if (!found.record) return { ...out, state: tree.rebuilding ? "building" : "none", sentence: SYSTEM_WORDS[absence(tree)] };
   const { record } = found;
-  Object.assign(out, { state: tree.rebuilding ? "rebuilding" : "current", ...(tree.rebuilding ? { sentence: SYSTEM_WORDS.rebuilding } : {}),
+  Object.assign(out, { state: tree.rebuilding ? "rebuilding" : "current", ...(tree.rebuilding ? { sentence: aged(record, tree) } : {}),
     pages: Object.keys(record.texts.parts) });
   const ownTurns = record.moments.filter(m => Number.isSafeInteger(m.turn) && (m.project ?? own) === own);
   // Who asked each turn, named as the pages name a person (v8.4.0 production test A3: "who asked turn 2" had no answer).
@@ -213,7 +225,7 @@ export function systemProjection(found, { part = null, asOf = null, asOfTurn = n
   const projectOf = node => typeof node.project === "string" ? { project: labelId(node.project) } : {};   // a laid tree's
   const statedAs = (v, e) => e.name ?? v.name, nameOf = (v, e) => e.reworded?.filter(stood).at(-1)?.name ?? statedAs(v, e);
   const apart = (key, v, e, now) => e && statedAs(v, e) !== now ? { [key]: quotedText(statedAs(v, e)) } : {};
-  const item = (v, e, extra = {}) => ({ ...projectOf(v), part: v.part, name: quotedText(nameOf(v, e)), unit: unitOf(v.unit),
+  const item = (v, e, extra = {}) => ({ ...projectOf(v), part: v.part, ...(v.placed?.why === BY_MODEL ? { part_by_model: true } : {}), name: quotedText(nameOf(v, e)), unit: unitOf(v.unit),
     value: e.value, ...apart("stated_as", v, e, nameOf(v, e)), ...extra,
     since: e.as_of, turn: turns.get(e.moment) ?? null, file: fileOf(e.file), place: quotedText(e.place) });
   // A value's statements are read as one chain: in v8.4 a value has one statement (one work); v8.5's team work may give it
