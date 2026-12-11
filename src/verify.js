@@ -2,7 +2,7 @@
  * readable review of the study's sheet read as one state per deciding number: confirmed, differs, not verified.
  * A level of evidence, never a clearance. The rule is `./verify-rule.js`, GENERATED from the web's owner
  * (`frontend/src/run/verify-rule.ts`, `scripts/gen-contract.mjs`); this file only gathers and words. */
-import { afterTurn, setAsideSentence, sheetNumbers, verifyRule, verifySentence, VERIFY_TIMING } from "./verify-rule.js";
+import { afterTurn, disputeWords, setAsideSentence, sheetNumbers, verifyRule, verifySentence, VERIFY_TIMING } from "./verify-rule.js";
 
 /** The words a review Run carries (runner/dock.json `review`, the web's dock words; tested equal). */
 export const REVIEW_ASK = "Recompute independently: a second agent that did not write the study recomputes its deciding numbers with its own code. Nothing in the study changes.";
@@ -61,10 +61,10 @@ export function verifyLines(sheet, reviews) {
     if (row.state === "differs") for (const item of row.seconds) if (item.state === "differs" && item.why.trim()) lines.push(`    ${VERIFY_WORDS.reason} ${item.why}`);
     if (row.state === "not verified") for (const reason of row.reasons) lines.push(`    ${reason}`);
   }
-  if (read.others.length) lines.push(`  ${VERIFY_WORDS.others}`, ...read.others.map(item => `    ${item.quantity}${item.second === null ? "" : `: ${withUnit(item.second, item.unit)}`} (${afterTurn(item.at)})`));
+  if (read.others.length) lines.push(`  ${VERIFY_WORDS.others}`, ...read.others.map(item => `    ${item.quantity}${item.second === null ? "" : `: ${withUnit(item.second, item.unit)}`} (${afterTurn(item.at)})${item.disputes ? `: ${disputeWords(withUnit(item.study, item.unit))}` : ""}`));
   if (read.stopped) lines.push(VERIFY_WORDS.stopped);
   if (read.set_aside) lines.push(setAsideSentence(read.set_aside));
-  lines.push(verifySentence(read.counts), VERIFY_WORDS.note);
+  lines.push(verifySentence(read.counts, read.others), VERIFY_WORDS.note);
   return lines.join("\n");
 }
 

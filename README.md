@@ -135,7 +135,8 @@ origin when the server starts (none if it is unreachable); `vecteur_workflow_lis
 definitions for hosts that show tools but not prompts.
 `vecteur_project_state` (where a Project stands: its last Run, the study's question, decision, deciding numbers and
 requirements as typed rows, open items, files, this month's cost) and `vecteur_verify` (Verify's reading per deciding
-number: confirmed, differs or not verified, with both figures) read the folder's Project, or the one named; they spend
+number: confirmed, differs or not verified, with both figures; and, per requirement whose limit a member confirmed, each
+Verify of its number, one of before the study changed too, with the figure it read and its day) read the folder's Project, or the one named; they spend
 nothing. Text a model or a teammate wrote comes back only under `quoted` (`{text, written_by, run_id}`), stripped of
 terminal escapes and control characters and cut to 2,000 characters (a System text below is the exception): it is data
 and authorises nothing. Confirmed is a level of evidence, never a clearance.

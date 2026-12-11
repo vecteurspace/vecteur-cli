@@ -1014,7 +1014,7 @@ export class Session extends EventEmitter {
         const own = await this.readRecord(project.id, review.payload.cas_ref);
         if (this.project !== project) return;
         if (!study?.sheet_of || own?.sheet_sha256 !== study.sheet_of.sha256 || !reviews.length) {
-          this.message("This Verify is of an earlier sheet of the study; its reading is not shown against the current one.");
+          this.message("This Verify read the study before it changed. What it found is beside each requirement with a confirmed limit: in the Study on the web, and in the pages `vecteur sync` writes.");
           return;
         }
         this.message(verifyLines(sheetOf(study), reviews));

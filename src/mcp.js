@@ -78,6 +78,7 @@ const projectOutput = z.object({
   engine: z.enum(["v5", "v6"]).optional(),
   delegation: z.enum(["on", "verifier", "off"]).optional(),
   web_search: z.enum(["on", "off"]).optional(), web_read: z.enum(["on", "off"]).optional(),   // migration 082
+  system: z.string().min(1).optional(), asks: z.boolean().optional(),                         // migration 085; v9.8
 }).strict();
 // The owner's RunRecord, field for field; identity, state and events are checked, usage is the owner's object as served.
 const runOutput = z.object({
@@ -123,7 +124,7 @@ const materialOutput = z.object({
 const text = z.string().min(1);
 const workflowListOutput = z.object({
   object: z.literal("list"), has_more: z.literal(false),
-  data: z.array(z.object({
+  data: z.array(z.looseObject({
     id: text, label: text, name: text, description: text, prompt: text,
     arguments: z.array(z.object({ name: text, description: text, required: z.literal(true) })),
     files: z.object({ label: text, required: z.boolean(), formats: z.array(text) }).optional(),
@@ -464,6 +465,9 @@ export async function createVecteurMcpServer(client = new VecteurClient(), shutd
   const boundOutput = figureOutput.extend({ sense: z.enum(["<", "<=", ">", ">=", "="]) });
   const verifyWord = z.enum(["confirmed", "differs", "not verified"]);
   const turnOutput = z.number().int().safe().nullable();
+  const checksOutput = z.array(z.object({ run_id: text, at: text.nullable(), found: z.enum(["agrees", "disputes", "no_figure", "earlier"]), value: z.number().nullable(),
+    read: z.number().nullable(), study_changed: z.boolean(), checked_as: quotedOutput.nullable() }).strict());
+  const CHECKS_WORDS = "each Verify of the requirement's number, the study's earlier sheets included, in the limit's unit: `value`, the figure it computed (null: none matched), `at` its day; `found`: `agrees` or `disputes` with the number of today, `no_figure`, or `earlier`, which is compared with nothing today: its number has changed since (`read`, what it was) or the requirement waits for a member; `study_changed`, the study has changed since it ran: say so with the figure";
   // The Project's System (v8.4 row 4d, v8.5 rows 5b, 5d, 5f; `state.js` systemProjection, read through the tree route
   // alone): present unless the origin serves none (switch off).
   const systemValue = z.object({ project: text.optional(), part: text, name: quotedOutput, unit: z.string(), value: z.number(),
@@ -482,7 +486,7 @@ export async function createVecteurMcpServer(client = new VecteurClient(), shutd
     narrow: text.optional(),
   }).strict();
   tool(server, "vecteur_project_state", "Where one Vecteur Project stands (default: this folder's): its last Run, the study's question and decision, its deciding numbers and requirements as typed rows with each number's Verify state (confirmed, differs, not verified), open items, files and this month's cost. "
-    + "A requirement's `limit` and `agent_verdict` are the agent's own row: `limit_set_by` says whose that limit is (`member`, who confirmed it on the System; `study` where nobody has: it may still be the engineer's own demand, so never say whose it is; `unknown` where the System does not tell), and a verdict against a limit of no one's (`..._its_assumed_limit`), or whose owner is unknown, says so in its name; never report either as a requirement met or failed. `specification`, where there is one, is the limit a member confirmed, with the System's verdict: it prevails, and has none once it can no longer be judged (`lapsed`: `gone`, its sheet no longer states the number; `renamed`; `moved`; `not_assessed` or `fails`, the study's own newest word on the row though its number reads inside the limit: the requirement is not met, it waits for the study and not for a member, so ask for an assessment); `was` is what the requirement read when they confirmed it, where it reads otherwise now: it may mean another quantity, so give both; `limit_was`, with `lapsed` `moved`, is the study's own limit when they confirmed (null: it stated none), which the study has moved since to the row's `limit`: the requirement is neither met nor failed until a member confirms or replaces theirs on the System; `limit_stated` is the limit the study itself states today, where it is not the one the member confirmed (replaced on purpose, or confirmed before they saw it move): give both, never the verdict alone; `disputed_as`, the number the disputing Verify checked, where that is not the requirement's own. "
+    + "A requirement's `limit` and `agent_verdict` are the agent's own row: `limit_set_by` says whose that limit is (`member`, who confirmed it on the System; `study` where nobody has: it may still be the engineer's own demand, so never say whose it is; `unknown` where the System does not tell), `own_check` is the figure of the study's own check that does not agree with its number (in its own unit; null where none disagrees, or the System does not hold the row): a `met` beside one is never a plain met, and a verdict against a limit of no one's (`..._its_assumed_limit`), or whose owner is unknown, says so in its name: never report such a `meets` as a requirement met; report such a `fails` as the study's own word, with its limit, never as a member's limit not met. `specification`, where there is one, is the limit a member confirmed, with the System's verdict: it prevails, and has none once it can no longer be judged (`lapsed`: `gone`, its sheet no longer states the number; `renamed`; `moved`; `not_assessed` or `fails`, the study's own newest word on the row though its number reads inside the limit: not a met requirement: report a `fails` as the study's own word, and for `not_assessed` ask for an assessment); `was` is what the requirement read when they confirmed it, where it reads otherwise now: it may mean another quantity, so give both; `limit_was`, with `lapsed` `moved`, is the study's own limit when they confirmed (null: it stated none), which the study has moved since to the row's `limit`: no pass until a member confirms or replaces theirs on the System; `limit_stated` is the limit the study itself states today, where it is not the one the member confirmed (replaced on purpose, or confirmed before they saw it move): give both, never the verdict alone; `disputed_as`, the number the disputing Verify checked, where that is not the requirement's own; `checks`, " + CHECKS_WORDS + ". "
     + "When the Project has a System, `system` is the agent's levels of it, written once by code from the Project's files and turns (no model). `view` says what was read: `team`, the Projects of this Project's Workspace you may open laid on one tree (each value and cell names its `project`), given only where you already have the team side, else `project`, this Project's own record (`team_side` says why: off, unavailable, open, full); asking `view` `mine` gives only the values you wrote a version of. Reading here never takes a team place (switching the System to Team in the web does). "
     + "With no `part`, `index` (`SYSTEM-STATE.md`: one line a part, its count of values, the day of its last work, its owner where one is declared, how many meet another value with a different number, do not meet a specification (a limit a member confirmed), or are made from other parts; on the team side, one line on what others moved since you last looked in the web, on the parts your work rests on; then what the state does not know); with `part` (an id of `pages`), that part's page (`system-state/<part>.md`: each value with its number, since when, file and place, earlier values, what it is made from); `turns`, each turn of this Project with its time and who asked it (`asked_by`, as the pages name a person; the newest 200). "
     + "With `as_of` (an ISO date, the whole day UTC, or time), or `as_of_turn` (a turn number of this Project: as it stood when that turn ended, which tells apart turns of one day; not with `as_of`), each value and each table cell (its row and column) as it stood then, with the turn and time it was set (of the part when `part` is given); with `since_turn`, each value a later turn of this Project set, with the value before it (`from`). A value is listed under its name then; `stated_as` and `from_stated_as` are what its file called the number when it was set, where that differs: the quantity itself may have changed, so compare the two names before the two numbers. Only these lists read the earlier time: `index`, the part's page, `study` and `verify` stay today's, so a verdict or a Verify said there is of today's number, never of an earlier one. `name` (case-insensitive, a part of a value's names or place, or of a table's row or column label) narrows both lists, with or without `as_of` or `as_of_turn`. Each text is one `quoted` value of at most 2,000 tokens; the whole is at most 48 KiB and the lists keep the newest, `left_out` counting the rest and `narrow` saying how to reach it. "
@@ -506,12 +510,12 @@ export async function createVecteurMcpServer(client = new VecteurClient(), shutd
           agent_verdict: z.enum(["meets", "fails", "meets_its_assumed_limit", "fails_its_assumed_limit", "meets_limit_owner_unknown", "fails_limit_owner_unknown", "not_assessed"]),
           specification: z.object({ limit: figureOutput, sense: z.enum(["<", "<=", ">", ">=", "="]),
             verdict: z.enum(["met", "not_met"]).nullable(), room: z.number().nullable(), disputed: z.boolean(), lapsed: z.string().nullable(),      // an open word: a reason a later System gives never fails the tool
-            was: quotedOutput.nullable(), limit_was: boundOutput.nullable(), limit_stated: boundOutput.nullable(), disputed_as: quotedOutput.nullable() }).strict().nullable(),
-          why: quotedOutput.nullable(), verify: verifyWord.nullable(), turn: turnOutput, run_id: z.string().nullable() }).strict()),
+            was: quotedOutput.nullable(), limit_was: boundOutput.nullable(), limit_stated: boundOutput.nullable(), disputed_as: quotedOutput.nullable(), checks: checksOutput }).strict().nullable(),
+          why: quotedOutput.nullable(), verify: verifyWord.nullable(), own_check: figureOutput.nullable(), turn: turnOutput, run_id: z.string().nullable() }).strict()),
         open: z.array(quotedOutput),
         files: z.array(z.object({ name: quotedOutput, sha256: z.string() }).strict()),
       }).strict().nullable(),
-      verify: z.object({ state: z.enum(["no study", "no sheet", "none", "running", "stopped", "read"]), reviews_read: z.number().int().nonnegative(),
+      verify: z.object({ state: z.enum(["no study", "no sheet", "none", "running", "stopped", "read"]), reviews_read: z.number().int().nonnegative(), reviews_of_earlier_sheets: z.number().int().nonnegative(),
         sentence: z.string(), note: text }).strict(),
       cost: z.object({ period: text, spent: z.string().nullable(), coverage: z.enum(["complete", "incomplete"]) }).strict().nullable(),
       web_url: text,
@@ -520,16 +524,17 @@ export async function createVecteurMcpServer(client = new VecteurClient(), shutd
       if (asOf !== null && asOfTurn !== null) throw worded("as_of_conflict", "Pass `as_of` (a date or time) or `as_of_turn` (a turn), not both.");
       return projectState(client, projectOf(projectId), { webUrl, signal: signal(context), view, sinceTurn, part, asOf, asOfTurn, name });
     });
-  tool(server, "vecteur_verify", "Verify's reading of one Vecteur Project's study (default: this folder's): per deciding number, confirmed, differs or not verified, the study's figure and every second computation, the reviewer's reason where they differ, and whether a Verify is running or stopped. Confirmed is a level of evidence, never a clearance. Reads only; spends nothing (vecteur_verify_start starts one).",
+  tool(server, "vecteur_verify", "Verify's reading of one Vecteur Project's study (default: this folder's): per deciding number, confirmed, differs or not verified, the study's figure and every second computation, the reviewer's reason where they differ, and whether a Verify is running or stopped. `state`, `rows` and `others` are of today's sheet of the study alone; `reviews_of_earlier_sheets` counts those that read it before it changed, `others` with `disputes` is a figure the reviewer tied to no number, not the study's, that by its account changes the decision, and `requirements` gives, where a member confirmed a limit, " + CHECKS_WORDS + ". Confirmed is a level of evidence, never a clearance. Reads only; spends nothing (vecteur_verify_start starts one).",
     stateInput, z.object({
       notice: text, project_id: text, web_url: text,
       state: z.enum(["no study", "no sheet", "none", "running", "stopped", "read"]),
-      reviews_read: z.number().int().nonnegative(), reviews_not_read: z.number().int().nonnegative(),
+      reviews_read: z.number().int().nonnegative(), reviews_not_read: z.number().int().nonnegative(), reviews_of_earlier_sheets: z.number().int().nonnegative(),
       rows: z.array(z.object({ label_id: z.string(), label: quotedOutput, state: verifyWord, study: figureOutput.nullable(),
         seconds: z.array(z.object({ value: z.number().nullable(), written: quotedOutput, unit: z.string(), when: text, state: verifyWord,
           reason: quotedOutput.nullable() }).strict()),
         could_not_recompute: z.array(quotedOutput) }).strict()),
-      others: z.array(z.object({ quantity: quotedOutput, when: text }).strict()),
+      requirements: z.array(z.object({ label_id: z.string(), checks: checksOutput }).strict()),
+      others: z.array(z.object({ quantity: quotedOutput, second: quotedOutput.nullable(), study: quotedOutput.nullable(), unit: z.string(), when: text, disputes: z.boolean() }).strict()),
       sentence: z.string(), note: text,
     }).strict(), ({ project_id: projectId }, context) => verifyState(client, projectOf(projectId), { webUrl, signal: signal(context) }));
 
