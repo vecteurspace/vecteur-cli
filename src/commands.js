@@ -23,7 +23,7 @@ Ctrl+D on empty input saves and detaches; the cloud Run continues. /quit also ex
 const rows = [];
 const add = (name, description, run, options = {}) => rows.push({ name, description, run, ...options });
 // Kept, but out of /help and the palette until typed by name: /help all lists them (A5 §2.4).
-const HIDDEN = new Set(["drafts", "clear-files", "details", "copy", "name", "link", "unlink", "shortcuts", "choices"]);
+const HIDDEN = new Set(["drafts", "clear-files", "details", "copy", "name", "link", "unlink", "shortcuts"]);
 add("help", "Find commands and their purpose", (s, query) => s.message(help(query, s)), { argument: "[query]" });
 add("shortcuts", "All editing, navigation and Run keys", s => s.message(SHORTCUTS));
 add("status", "Account, Project, connection and current state", s => s.message(s.statusDetails()));
@@ -39,7 +39,6 @@ add("drafts", "Recover a saved draft", s => s.recoverDraft());
 add("clear", "Clear this draft; Ctrl+_ restores the edit", s => { s.lastClearedDraft = s.draft; s.setDraft(""); s.workflow = null; });
 add("mode", "Model, execution location and payer", s => s.message(s.modeDetails()));
 add("model", "Choose the next Run's model", s => s.modelChoice(), { requires: "login" });
-add("deep", "Deep engineering on or off for your next asks (off until turned on)", s => s.toggleDeep(), { requires: "login" });
 add("usage", "Read the Project's server-authored usage", async s => {
   if (!s.project) throw new CliError("project_unavailable", "Choose a Project first with /project");
   const client = s.client, project = s.project;
@@ -127,7 +126,6 @@ add("download", "Save and verify a result file", (s, argument) => {
 add("export", "Export the answer, Run record and verified files to a new folder", (s, path) => s.exportRun(path || undefined), { argument: "[folder]", requires: "login" });
 add("copy", "Copy the exact answer or save it to a new file", (s, path) => s.copy(path || undefined), { argument: "[path]" });
 add("verify", "A second agent recomputes the study's deciding numbers; asks before spending", s => s.verify(), { requires: "edit" });
-add("choices", "Choices the last answer rests on that you did not give; a separate reading, up to USD 0.10", s => s.choicesCard(), { requires: "edit" });
 add("cancel", "Request cancellation; keep completed work", s => s.cancel(), { requires: "run" });
 add("details", "Read the current or numbered block in full", (s, argument) => {
   const blocks = runBlocks(s.run);

@@ -22,6 +22,7 @@ const PAYLOADS = {
   study: p => CAS_REF.test(p.cas_ref),
   // The Project's system state the runner built after this turn (v8.3 row 1c), by digest; the CLI reads it no further yet.
   system: p => CAS_REF.test(p.cas_ref),
+  "system.change": p => object(p.outcome) && object(p.card) && typeof p.card.text === "string",
   review: p => CAS_REF.test(p.cas_ref) && text(p.verdict),
   terminal: p => (p.defect === undefined || TERMINAL_DEFECTS.includes(p.defect)) && (p.usage === null || object(p.usage)),
   // A message the engineer added to the running turn (v8.1 row 1i slice 3): `sent` with its words, then `joined` once
@@ -46,7 +47,7 @@ export function validateEvent(value, runId, expectedSeq) {
   if (value.run_id !== runId || value.seq !== expectedSeq) {
     throw new CliError("event_sequence_invalid", `Expected event sequence ${expectedSeq}`);
   }
-  if (!EVENT_KINDS.includes(value.kind)) {
+  if (!EVENT_KINDS.includes(value.kind) || !Object.hasOwn(PAYLOADS, value.kind)) {
     throw new CliError("event_kind_unknown", `Run event ${expectedSeq} has a kind this CLI does not know (${String(value.kind).slice(0, 40)}); next: vecteur update`);
   }
   if (value.kind === "terminal" && object(value.payload) && !TERMINAL_STATES.includes(value.payload.state)) {

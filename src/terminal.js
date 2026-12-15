@@ -112,7 +112,7 @@ export async function startTerminal(options = {}, { stdin = process.stdin, stdou
   let theme = initialTheme; const reported = {};
   const isPlain = () => !rich || ((stdout.columns ?? 80) < 40 || (stdout.rows ?? 24) < 8);
   const writer = new TerminalWriter(stdout, isPlain());
-  const session = new Session({ ...options, env, answers: stdin.isTTY === true });
+  const session = new Session({ ...options, env });
   const input = new ComposerInput();
   session.terminalFlags = [...(options.plain ? ["--plain"] : []), ...(options.noColor ? ["--no-color"] : [])];
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -148,7 +148,7 @@ export async function startTerminal(options = {}, { stdin = process.stdin, stdou
     return prompt.options.filter(item => item.label.toLowerCase().includes(input.text.toLowerCase()));
   };
   const frameView = () => ({ ...session.view(), version, channel, header: headerLive, directory: directory(),
-    focus: localPicker ?? session.prompt, choices: choices(), selected, depth: session.depth,
+    focus: localPicker ?? session.prompt, choices: choices(), selected,
     // Claude Code labels the input's top rule while it holds a recalled entry, and drops the label once it is edited.
     history: historyIndex < history.length && input.text === history[historyIndex] ? { index: history.length - historyIndex, total: history.length } : null,
     palette: palette(), paletteSelected, loginAction, stopConfirm: stopConfirm(), updateNote });

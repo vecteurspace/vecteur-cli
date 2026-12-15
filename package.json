@@ -1,6 +1,6 @@
 {
   "name": "@vecteur/cli",
-  "version": "0.20.2",
+  "version": "0.24.12",
   "type": "module",
   "bin": {
     "vecteur": "bin/vecteur.js"
@@ -47,11 +47,8 @@
     "src/verify.js",
     "src/state.js",
     "src/verify-rule.js",
-    "src/choices.js",
-    "src/choices-card.js",
     "plugin/.claude-plugin/plugin.json",
     "plugin/commands/ask.md",
-    "plugin/commands/choices.md",
     "plugin/commands/link.md"
   ],
   "scripts": {

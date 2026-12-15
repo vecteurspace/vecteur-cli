@@ -10,7 +10,7 @@ import {
 } from "../src/credentials.js";
 import { downloadArtifact, exportRun } from "../src/download.js";
 import { humanProjects, resolveNamed, resolveRunProject, resolveWorkspace } from "../src/projects.js";
-import { canonicalJson, human, humanCost, humanWorkflow, humanWorkflows, progress } from "../src/format.js";
+import { canonicalJson, human, humanCost, humanSystem, humanWorkflow, humanWorkflows, progress } from "../src/format.js";
 import { openBrowser } from "../src/browser.js";
 import { ADVANCED, HELP, parseCommand } from "../src/grammar.js";
 
@@ -155,9 +155,8 @@ async function main() {
   command.launch = { ...update.launchOf(process.argv.slice(2), process.cwd()), noAutoUpdate: !!command.noAutoUpdate };
   if (command.noAutoUpdate) process.env.VECTEUR_NO_AUTO_UPDATE = "1";      // the tabs and agents this start opens inherit it
   if (command.noObserve) process.env.VECTEUR_NO_OBSERVE = "1";               // and this: no session of this start is noted
-  if (command.noState) process.env.VECTEUR_NO_STATE = "1";                   // and this: no folder's System is built (row 4h)
   started = command;
-  if (command.kind === "moved") throw new CliError("verb_moved", await movedSentence(command));   // nothing is read or sent
+  if (command.kind === "moved") throw new CliError("verb_moved", command.sentence);   // nothing is read or sent
   if (command.dir !== undefined) {
     try { process.chdir(command.dir); } catch { throw new CliError("folder_unavailable", `Folder unavailable: ${command.dir}`); }
   }
@@ -199,7 +198,7 @@ async function main() {
   }
   if (command.kind === "mcp") {
     const { serveVecteurMcp } = await import("../src/mcp.js");
-    serveVecteurMcp();
+    serveVecteurMcp({ projectId: command.projectId });
     return;
   }
 
@@ -240,6 +239,31 @@ async function main() {
   const onEvent = command.json ? null : (event) => process.stderr.write(progress(event));
   let value;
   let renderOptions = {};
+  if (command.kind === "system") {
+    const projectId = await resolveRunProject(client, command.projectId);
+    value = await client.system(projectId, command.action, command.body);
+    process.stdout.write(command.json || command.action !== "look" ? canonicalJson(value) : humanSystem(value));
+    return;
+  }
+  if (command.kind === "connect") {
+    // `--project`, else this folder's Project on this origin, else the selected one. The origin is asked first whether this
+    // Project's content may go to the person's own assistant (D-v10-7); its refusal is printed with its reason.
+    const linked = command.project === undefined ? (await import("../src/door.js")).linkedProject(process.cwd(), process.env) : null;
+    const projectId = linked?.origin === config.origin ? linked.projectId : await resolveRunProject(client, command.project);
+    const { project } = await client.systemConnect(projectId).catch(error => {
+      throw error instanceof CliError && error.worded ? new CliError(error.code, `${error.message.replace(/\.$/, "")}. Nothing was changed.`) : error;
+    });
+    const [{ plain }, { shellLine }] = await Promise.all([import("../src/state.js"), import("../src/vendors.js")]);
+    const args = ["mcp", "--project", projectId], lines = {};
+    if (command.vendor !== "codex") lines.claude = shellLine(["claude", "mcp", "add", "--scope", "local", "vecteur", "--", "vecteur", ...args]);
+    if (command.vendor !== "claude") Object.assign(lines, { codex_path: ".codex/config.toml",
+      codex: `[mcp_servers.vecteur]\ncommand = "vecteur"\nargs = ${JSON.stringify(args)}` });
+    process.stdout.write(command.json ? canonicalJson({ project_id: projectId, ...lines }) : `Connect "${plain(project.name)}" in this folder.\n`
+      + (lines.claude ? `For Claude Code, run\n  ${lines.claude}\n` : "")
+      + (lines.codex ? `For Codex, add or update this entry in ${lines.codex_path} in this folder. Codex loads it only in trusted projects.\n${lines.codex}\n` : "")
+      + "Your assistant uses your login. Decisions stay on the page. No token is in the configuration.\n");
+    return;
+  }
   if (command.kind === "project_list") {
     const [account, projects, storage] = await Promise.all([
       client.accountMe(), client.projectList(), client.storageUsage(),
@@ -280,10 +304,6 @@ async function main() {
     process.stdout.write(`Took the team's project ${value.project_id} into ${value.directory}: ${value.files} files.\n`
       + value.left_out.map(row => `  left out: ${row.path} (${row.reason})\n`).join("")
       + (since ? `  since you last took it: ${since.changed.length} changed, ${since.deleted.length} deleted by the team\n` : "")
-      + (!value.system_state ? "" : value.system_state.path ? `  SYSTEM-STATE.md and ${value.system_state.pages} part page${value.system_state.pages === 1 ? "" : "s"} in system-state/: `
-        + `the Project's System, for your agent${value.system_state.outgrown ? ` (the System of ${value.system_state.outgrown}: what was added since holds more numbers than a System can)`
-          : value.system_state.rebuilding ? " (being rebuilt: this is the record built before it)" : ""}\n`
-        : `  System pages not written: ${value.system_state.reason}\n`)
       + (!value.take_away ? "" : value.take_away.reason ? `  run note not written: ${value.take_away.reason}\n`
         : value.take_away.written.map(path => `  ${path}: how to run the study on your computer\n`).join("")
           + value.take_away.rewritten.map(path => `  ${path}: folders of Vecteur's machine made relative (the note lists them)\n`).join(""))
@@ -293,13 +313,15 @@ async function main() {
   else if (command.kind === "run_start") {
     const projectId = await resolveRunProject(client, command.projectId);
     value = await client.runStartLocal(projectId, command.ask, { requestKey: command.requestKey,
-      parentStateHash: command.parent, paths: command.paths, part: command.part });
+      parentStateHash: command.parent, paths: command.paths, workflow: command.workflow,
+      base: command.base, share: command.share, noFiles: command.noFiles });
     process.stdout.write(canonicalJson(value));
     return;
   }
   else if (command.kind === "run_submit") {
     renderOptions = { projectId: await resolveRunProject(client, command.projectId) };
-    value = await client.runSubmit(renderOptions.projectId, command.ask, onEvent, undefined, command.parent, undefined, { part: command.part });
+    value = await client.runSubmit(renderOptions.projectId, command.ask, onEvent, undefined, command.parent,
+      command.noFiles ? [] : undefined, { workflow: command.workflow, base: command.base, share: command.share });
   } else if (command.kind === "run_get") value = await client.runGet(command.id);
   else value = await client.runEvents(command.id, onEvent);
   if (command.json) { process.stdout.write(canonicalJson(value)); return; }
@@ -317,18 +339,6 @@ async function main() {
   } catch (error) {
     throw command.kind === "run_submit" ? admittedFailure(error, value.run_id) : error;
   }
-}
-
-/** For one release (v8.2 row 2e): a verb that left, and what works instead. An engine verb names the engine where this
- * computer has one (`ve` on PATH, or inside an agent's plugin, run with sh); without one it says the engine is not
- * reached through vecteur. */
-async function movedSentence(command) {
-  if (!command.engine) return command.sentence;
-  const { engineCommand } = await import("../src/door.js");
-  const ve = await engineCommand(process.cwd(), process.env).catch(() => null);
-  if (!ve) return `\`${command.verb}\` is no longer available: the engine is not reached through \`vecteur\`.`;
-  const run = ve.length === 1 ? `ve ${command.engine}` : `${ve.join(" ")} ${command.engine}`;
-  return `\`${command.verb}\` moved: run \`${run}\`.`;
 }
 
 // The detached door (`run submit --no-wait`) reports failures as JSON; option values are skipped when identifying it.
@@ -359,8 +369,7 @@ main().catch(async (error) => {
   const details = Object.fromEntries(["run_id", "request_key", "parent_state_hash"]
     .filter(field => error instanceof CliError && Object.hasOwn(error, field))
     .map(field => [field, typeof error[field] === "string" ? redact(error[field]) : error[field]]));
-  // A refusal said to a person (a team act) is its one sentence alone, never its code (C22); scripts read the code elsewhere.
-  process.stderr.write(structured ? canonicalJson({ code, message, ...details }) : `${error?.said ? "" : `${code}: `}${message}\n`);
+  process.stderr.write(structured ? canonicalJson({ code, message, ...details }) : `${code}: ${message}\n`);
   if (fix?.hint && !structured) process.stderr.write(`${fix.hint}\n`);
   process.exitCode = code === "usage_invalid" || code === "verb_moved" ? 2 : 1;
 });

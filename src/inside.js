@@ -14,7 +14,7 @@ import { VENDORS } from "./vendors.js";
 /**
  * Vecteur inside the user's own agent (owner, 5 Dec: "how lean and simple could it be"): no new interaction model. The
  * session bare `vecteur` (or a `vecteur tabs` tab) opens gets, for that session only and through the agent's own flags,
- * a plugin folder named vecteur with /vecteur:ask, /vecteur:choices and /vecteur:link (`--plugin-dir`; Claude Code
+ * a plugin folder named vecteur with /vecteur:ask and /vecteur:link (`--plugin-dir`; Claude Code
  * 2.1.337 shows a plugin's commands under its name) and Vecteur's status line (`--settings`).
  * No settings file of the user is ever written; a statusLine the user already set is kept and Vecteur adds none.
  * Codex 0.174 has neither a per-session command folder nor a status-line command and does not list MCP prompts as
@@ -36,8 +36,7 @@ const OBSERVED = /^2\.1\.\d+/;
 export const OBSERVE_NOTICE = "Vecteur noted which session this was and in which folder. It keeps such notes 30 days and copies nothing. "
   + "vecteur observe lists them; vecteur observe off stops this.";
 
-/** What Vecteur adds to the session, in one line (the banner's last row). /vecteur:choices is not advertised: the choices
- * card is off in v8.0 and the account carries no signal that a server makes it (ACC80 T2); the command answers so. */
+/** What Vecteur adds to the session, in one line (the banner's last row). */
 export const FIRST_CONTACT = {
   claude: "/vecteur:ask asks the cloud agent · vecteur tabs for several agents",
   codex: "ask Codex to use Vecteur: its MCP tools reach the cloud agent · vecteur tabs for several agents",

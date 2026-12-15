@@ -1,7 +1,6 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { accessSync, constants, existsSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 
 import { CliError, VecteurClient, configuration } from "./client.js";
 import { MODEL_CHOICES } from "./contract.js";
@@ -10,7 +9,6 @@ import { FolderRegistry } from "./folders.js";
 import { canonicalJson, human, progress } from "./format.js";
 import { resolveRunProject } from "./projects.js";
 import { readStore, withStoreLock, writeStore } from "./store.js";
-import { LOCAL_DOOR } from "./grammar.js";
 import { readPulled } from "./study.js";
 import { VENDORS, executingServer, runVendor, shellLine, vendorArgv } from "./vendors.js";
 import { OBSERVE_NOTICE, banner, claudeInside, refreshStatus } from "./inside.js";
@@ -25,11 +23,8 @@ import { notedSince } from "./observe.js";
  *   4. the engineer's own Claude Code or Codex with the Vecteur MCP (found without it: the setup is offered in place, one
  *      key, then work continues), under Vecteur's banner and with Vecteur inside it (inside.js);
  *   5. the Vecteur cloud agent, with the browser sign-in when nobody is logged in.
- * Before the person's own agent opens in a folder no cloud Project is linked to, the folder's System is built here, on
- * this computer, for that agent to read (localstate.js, v8.4.1 row 4h), unless --no-state or VECTEUR_NO_STATE=1; only a
- * copy that carries the local door does so (grammar.js LOCAL_DOOR: the test build, not the published package, R12).
  * The engine's page beside the agent, the ve plugin's install and the engine's identity left in v8.2 (row 2e): the engine
- * is the agent's to run. `engineCommand` stays one release, for the sentence a moved engine verb answers.
+ * is the agent's to run. The Project's system reaches the agent through the MCP (`vecteur connect`).
  * On Windows only the cloud door opens, and --agent says so.
  */
 const LOCAL_PLATFORMS = new Set(["linux", "darwin"]);
@@ -49,32 +44,6 @@ function quiet(argv, { cwd, env }) {
     (error, stdout) => resolve({ code: error ? (typeof error.code === "number" ? error.code : 127) : 0, stdout })));
 }
 
-function spawnWait(argv, options) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(argv[0], argv.slice(1), options);
-    child.once("error", error => reject(new CliError("engine_unavailable", `${argv[0]} could not start: ${error.code ?? "spawn failed"}`)));
-    child.once("exit", (code, signal) => resolve(code ?? (signal ? 1 : 0)));
-  });
-}
-
-/** The enabled ve@vecteur plugin's folder, read from the agent's own plugin list. */
-function pluginFolder(agent, list, env) {
-  if (agent === "claude") {
-    const path = list.find(row => row.id === "ve@vecteur" && row.enabled)?.installPath;
-    return typeof path === "string" && isAbsolute(path) ? path : null;
-  }
-  const row = list.installed.find(plugin => plugin.pluginId === "ve@vecteur" && plugin.installed && plugin.enabled);
-  if (row?.version && basename(row.version) === row.version && !row.version.startsWith(".")) {
-    return join(env.CODEX_HOME || join(env.HOME || homedir(), ".codex"), "plugins/cache/vecteur/ve", row.version);
-  }
-  return null;
-}
-
-async function pluginOf(agent, cwd, env) {
-  const { code, stdout } = await quiet([agent, "plugin", "list", "--json"], { cwd, env });
-  try { return code === 0 ? pluginFolder(agent, JSON.parse(stdout), env) : null; } catch { return null; }
-}
-
 export async function agentState(agent, cwd, env) {
   if (!onPath(agent, env)) return { agent, found: false, mcp: false, version: null };
   const [mcp, version] = await Promise.all([quiet([agent, "mcp", "get", "vecteur"], { cwd, env }), quiet([agent, "--version"], { cwd, env })]);
@@ -92,17 +61,6 @@ export function insideArgv(agent, command, state, cwd, env) {
 }
 
 const agentOrder = env => env.CODEX_THREAD_ID ? ["codex", "claude"] : ["claude", "codex"];
-
-/** `ve` on PATH, else the engine inside an enabled plugin (run with sh), else null: what a moved engine verb names (one
- * release, v8.2 row 2e). */
-export async function engineCommand(cwd, env) {
-  const ve = onPath("ve", env);
-  if (ve) return [ve];
-  for (const row of await Promise.all(agentOrder(env).map(async agent => ({ plugin: onPath(agent, env) && await pluginOf(agent, cwd, env) })))) {
-    if (row.plugin && existsSync(join(row.plugin, "bin/ve"))) return ["sh", join(row.plugin, "bin/ve")];
-  }
-  return null;
-}
 
 function currentLogin(env, origin) {
   try { const config = configuration(env, undefined, origin); return { origin: config.origin, token: config.token }; }
@@ -236,13 +194,6 @@ export async function door(command, { cwd = process.cwd(), env = process.env } =
   // A first run opens Vecteur and says, dim, how the person's own agent opens from now on; it is no folder's door.
   const own = choice.first && (agents.find(row => row.found && row.mcp) ?? agents.find(row => row.found));
   if (own) note(dim(`From now on vecteur opens your ${VENDORS[own.agent]} with Vecteur inside (now: vecteur --agent ${own.agent}) · vecteur tabs shows all of them`, env));
-  // The local door (row 4h): this folder's System, built here, for the person's own agent to read. A folder linked to a
-  // cloud Project gets its Project's System from `vecteur sync`; a tab of `vecteur tabs` leaves it to the start before it;
-  // --no-state (VECTEUR_NO_STATE=1) skips it; the published package carries no local door (LOCAL_DOOR, ruling R12).
-  if (LOCAL_DOOR && local && !linked && !env.VECTEUR_TABS && [undefined, "", "0"].includes(env.VECTEUR_NO_STATE)) {
-    const { buildHere, builtLine } = await import("./localstate.js");
-    note(dim(builtLine(await buildHere(cwd, env)), env));
-  }
   if (local && state.found && !state.mcp && await confirm(`${VENDORS[choice.door]} is here without the Vecteur MCP. Add it now? [Y/n] `)) {
     await setup(choice.door, { cwd, env, state });
     state = await agentState(choice.door, cwd, env);

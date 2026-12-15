@@ -146,6 +146,8 @@ export function runSections(value, { projectId, stopOffer, origin } = {}) {
     // A review's verdict word is the reviewer's, never a reading of a number: /verify prints the reading (src/verify.js).
     if (event.kind === "review") tail.push(`Verify record: vecteur artifact get ${shellQuote(event.payload.cas_ref)}${project}`);
     if (event.kind === "study") tail.push(`Study record: vecteur artifact get ${shellQuote(event.payload.cas_ref)}${project}`);
+    if (event.kind === "system") tail.push(`System record · vecteur artifact get ${shellQuote(event.payload.cas_ref)}${project}`);
+    if (event.kind === "system.change") tail.push(`System · ${plainLine(event.payload.card.text)}`, `vecteur system look${project}`);
   }
   return { blocks: runBlocks(value), tasks: runTasks(value.events), state: terminal?.state ?? "", answer: terminal?.answer, duration_seconds: value.duration_seconds,
     artifacts: artifactRows(runArtifacts(value.events)).map(row => ({ ...row,
@@ -244,4 +246,101 @@ export function humanWorkflow(w, withScaffold = true) {
     ...(w.files ? [`Attach: ${plainLine(w.files.label)} · ${w.files.formats.map(f => plainLine(f).toUpperCase()).join(" ")}`
       + (w.files.required ? " · required" : "")] : []),
     `You get: ${plainLine(w.steps.get)}`, ...(withScaffold ? ["", terminalText(scaffold(w))] : []), ""].join("\n");
+}
+
+/** A submitted option's label may describe an earlier input. Use its coordinates in Compare. */
+function revisedName(study, rule) {
+  if (rule.value === null) return study.inputs[rule.threshold].name;
+  if (Object.hasOwn(study.inputs, rule.value)) return study.inputs[rule.value].name;
+  const name = study.outputs[rule.value].name;
+  if (rule.case || study.cases.length < 2 || study.limits.some(r => r.methods.length > 1 && r.methods.includes(rule.value))) return name;
+  const distinct = new Set(study.cases.map(c => c.name.trim().toLowerCase().replace(/\s+/g," "))).size === study.cases.length;
+  const places = study.cases.flatMap((c, i) => c.values.flatMap((key, j) =>
+    key === rule.value ? [study.columns[j] + " · " + (distinct && !/\p{N}/u.test(c.name) ? c.name : "Case " + (i + 1))] : []));
+  return places.length === 1 ? places[0] : name;
+}
+
+/** Present the signed result as received. Never infer a decision from rounded figures. */
+export function humanSystem({ view, names }) {
+  const who = key => plainLine(names[key] || key || "unassigned");
+  const lines = ["Project revision " + view.head];
+  const studies = Object.values(view.studies).sort((a, b) =>
+    Number(b.id === view.held) - Number(a.id === view.held) || b.created - a.created);
+  for (const study of studies) {
+    const revised = Object.values(view.proposals).some(p => p.study === study.id && p.state === "accepted" && !p.delta.replacement);
+    lines.push("", (revised ? "Revised design" : plainLine(study.title)) + (view.held === study.id ? " · kept" : " · study") + " · " + plainLine(study.id));
+    if (revised) lines.push("  Original study · " + plainLine(study.title));
+    if (study.comparison) lines.push("  " + plainLine(study.comparison));
+    if (study.standing && study.standing !== study.comparison)
+      lines.push((study.comparison ? "  Agent note · Unverified · " : "  ") + plainLine(study.standing));
+    if (study.choice && !revised) lines.push("  Proposed option · " + plainLine(study.choice));
+    for (const rule of study.limits) {
+      const scale = /^([kMGT])(?:USD|EUR|GBP|[$€£])(?=\/| per |$)/.exec(rule.unit)?.[1] ||
+        /^(?:USD|EUR|GBP) (million|[kMGT])(?=\/| per |$)/.exec(rule.unit)?.[1];
+      const usd = !scale && /^(USD|\$)(?![a-z])/i.test(rule.unit);
+      const engineering = !/^(?:[kMGT]?(?:USD|EUR|GBP|[$€£])|fraction$|%)/.test(rule.unit);
+      // Three figures with all integer places, as in the runner sentence and browser.
+      // A limit is a setting, never an approximate measurement.
+      const compact = value => {
+        if (scale) {
+          // The CLI names the unit in the row heading. Keep cents when the price is below one unit.
+          const power = 3 * " kMGT".indexOf(scale === "million" ? "M" : scale);
+          const places = Math.abs(value) < 1 ? Math.max(power + 2, 2 - Math.floor(Math.log10(Math.abs(value) || 1))) : 5;
+          return value.toLocaleString("en-US", places > 20 ? {maximumSignificantDigits:17} :
+            {minimumFractionDigits:Number.isInteger(value) ? 0 : 2,maximumFractionDigits:places});
+        }
+        return (usd ? "$" : "") + value.toLocaleString("en-US", usd && (!value || Math.abs(value) >= 0.01)
+          ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumSignificantDigits: engineering
+            ? Math.min(17, Math.max(3, 1 + Math.floor(Math.log10(Math.abs(value) || 1)))) : 7 });
+      };
+      const reading = rule.result ?? rule.proof_bound;
+      const close = reading != null && reading !== rule.bound && compact(reading) === compact(rule.bound);
+      const show = close ? value => (usd ? "$" : "") + String(value) : compact;
+      const threshold = engineering || scale ? rule.bound.toLocaleString("en-US", { maximumSignificantDigits: 17 }) : show(rule.bound);
+      // The runner words the state and the review. Only numbers and names are added here.
+      const result = [rule.state.reading && plainLine(rule.state.reading), reading != null && show(reading)].filter(Boolean).join(" ");
+      const room = (rule.room ? compact(Math.abs(rule.room)) + " " : "") + rule.state.words;
+      const check = rule.review.words + (rule.review.code === "current" ? " by " + who(rule.check.by) : "");
+      const op = { gt: ">", lt: "<", ge: ">=", le: "<=", eq: "=" }[rule.cmp];
+      const unit = ["", "1", "count"].includes(rule.unit) ? "" : " (" + plainLine(rule.unit) + ")";
+      const label = (revised ? revisedName(study, rule) : rule.text) +
+        (rule.case ? (revised ? " · Original case “" + rule.case + "”" : " · " + rule.case) : "");
+      const reason = rule.gap ? " · " + plainLine(rule.gap) + " · " + who(rule.owner) : "";
+      lines.push("  " + plainLine(label) + unit + "  " + result
+        + " · limit " + op + " " + threshold + " · " + room + reason + " · " + check);
+      if (rule.scope) lines.push((revised ? "    Original scope · " : "    ") + plainLine(rule.scope));
+      const source = rule.origin;
+      if (source) {
+        const label = revised || source.run !== study.run ? "Earlier request" : "Request";
+        const sender = view.history?.find(h => h.kind === "run" && h.run === source.run)?.actor;
+        const citation = source.quote || source.file + " · " + source.location;
+        lines.push("    " + label + " · " + plainLine(citation) + (sender ? " · sent by " + who(sender) : ""));
+        const listed = source.requester;
+        if (listed) lines.push("    Agent citation · " + [listed.file,listed.who,listed.name,listed.words,listed.text].map(plainLine).join(" · "));
+      }
+    }
+    for (const [key, f] of Object.entries(study.outputs ?? {})) {
+      if (f.value?.unavailable && !study.limits.some(r => r.value === key)) {
+        lines.push("  " + plainLine(f.name) + " · Unavailable · " + plainLine(f.value.unavailable));
+      }
+    }
+    for (const f of Object.values(study.inputs ?? {})) {
+      if (f.citation) lines.push("  " + plainLine(f.name) + " · Agent read " + f.citation.value + " " + plainLine(f.unit)
+        + " · " + plainLine(f.citation.file) + " · " + plainLine(f.why));
+    }
+    for (const gap of study.gaps) lines.push((revised ? "  Originally open · " : "  Open · ") + plainLine(gap));
+  }
+  for (const p of Object.values(view.proposals)) {
+    if (p.state !== "open") continue;
+    lines.push("Awaiting " + p.needs.filter(k => !p.agreed.includes(k)).map(who).join(", ") + " · " + plainLine(p.why));
+    if (p.comparison) lines.push("  " + plainLine(p.comparison));
+  }
+  for (const q of Object.values(view.questions)) {
+    if (q.sent) continue;
+    const label = q.answer ? "Reply saved" : q.followup ? "Optional follow-up" : "Question";
+    lines.push(label + " · " + plainLine(q.question), "  " + plainLine(q.why));
+    q.options.forEach((choice, i) => lines.push("  " + plainLine(choice.label)
+      + (i === q.recommend ? " (recommended)" : "") + " · " + plainLine(choice.effect)));
+  }
+  return lines.join("\n") + "\n";
 }

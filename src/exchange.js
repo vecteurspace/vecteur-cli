@@ -51,7 +51,7 @@ export function attachmentName(path) {
 const inside = (root, path) => path === root || path.startsWith(root + sep);
 
 /** A path the caller named, resolved against the working folder; it may not leave that folder. */
-async function contained(cwd, name, { leaf }) {
+export async function contained(cwd, name, { leaf }) {
   const root = await realpath(cwd);
   const target = resolve(root, name);
   const parent = await realpath(leaf ? dirname(target) : target).catch(() => {
@@ -77,6 +77,7 @@ export async function artifactToFolder(client, { projectId, casRef, runId, artif
   if (!casRef) {
     if (!runId || !artifactPath) throw new CliError("usage_invalid", "Give cas_ref, or run_id with artifact_path");
     const run = await client.runGet(runId, signal);
+    if (run.project_id !== projectId) throw new CliError("run_project_mismatch", "The Run does not belong to this Project");
     const found = runArtifacts(run.events).find(artifact => artifact.path === artifactPath);
     if (!found) throw new CliError("artifact_unavailable", "Run has no such artifact");
     casRef = found.cas_ref;

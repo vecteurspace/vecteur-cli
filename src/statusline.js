@@ -42,8 +42,7 @@ export function projectName(name, width = 40) {
 }
 
 const CLOUD = { ready: "cloud ready", signin: "sign in", offline: "offline" };
-/** The row: `▼ Vecteur · <Project or "no project"> · cloud ready|sign in|offline · /vecteur:ask the cloud agent`. It names
- * no /vecteur:choices: the choices card is off in v8.0 and nothing the account reads says a server makes it (ACC80 T2). */
+/** The row: `▼ Vecteur · <Project or "no project"> · cloud ready|sign in|offline · /vecteur:ask the cloud agent`. */
 export function statusText(state, { color = true } = {}) {
   const cloud = CLOUD[state?.cloud] ?? "…";
   const rest = ` · ${projectName(state?.project) || "no project"} · ${cloud} · /vecteur:ask the cloud agent`;

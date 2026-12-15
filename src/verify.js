@@ -75,6 +75,7 @@ export function reviewEstimate(rows) {
   if (!last) return VERIFY_TIMING;
   const seconds = last.response.duration_seconds;
   const time = seconds >= 60 ? `${Math.round(seconds / 60)} min` : `${seconds} s`;
-  const cost = last.customer_cost?.display ? `${last.customer_cost.coverage === "incomplete" ? "≥ " : ""}${last.customer_cost.display}` : null;
+  const estimate = last.response.usage?.estimated ? "an estimated " : "";
+  const cost = last.customer_cost?.display ? `${estimate}${last.customer_cost.coverage === "incomplete" ? "≥ " : ""}${last.customer_cost.display}` : null;
   return `The last Verify here took ${time}${cost ? ` and cost ${cost}` : ""}.`;
 }

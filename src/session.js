@@ -17,7 +17,6 @@ import { OWNER_WORDED } from "./client.js";
 import { attachmentName } from "./exchange.js";
 import { openBrowser } from "./browser.js";
 import { REVIEW_ASK, VERIFY_WORDS, carriedSheetWords, reviewAt, reviewEstimate, sheetOf, verifyLines } from "./verify.js";
-import { CHOICES_WORDS, choicesLines, choicesRefusal, draftOf, placedUrls, unmade } from "./choices.js";
 
 export const NEW_FOLDER = "New folder — send an ask or /link an existing Project";
 const AUTH_ERRORS = new Set(["pat_expired", "pat_invalid", "pat_revoked"]);
@@ -25,17 +24,28 @@ const TRANSIENT = new Set(["request_failed", "request_timeout", "terminal_invali
 const RECORD_MAX_BYTES = 4 * 1024 * 1024;   // a study or review record is small JSON; anything larger is not read
 
 /** One cloud session, two real renderers. It owns no terminal, device or native-agent runtime. */
+const URL_RUN = /https?:\/\/\S+/gi;
+const PLACED_CHARS = 65_536;
+/** The `placed` texts of a send (read door R6): the URLs of the texts the product put in the prompt, as one text; over
+ * PLACED_CHARS, the ask's own URLs instead (fails closed: the runner then takes none from the ask). The web composer's
+ * `placedUrls` (frontend/src/run/compose.ts) is the same rule. */
+export function placedUrls(texts, ask) {
+  const urls = [...new Set(texts.flatMap(text => text.match(URL_RUN) ?? []))];
+  if (!urls.length) return [];
+  const joined = urls.join("\n");
+  return [joined.length <= PLACED_CHARS ? joined : (ask.match(URL_RUN) ?? []).join("\n").slice(0, PLACED_CHARS)];
+}
+
 export class Session extends EventEmitter {
-  constructor({ cwd = process.cwd(), env = process.env, origin, noBrowser = false, offline = false, model = null, answers = true, clientFactory = config => new VecteurClient(config) } = {}) {
+  constructor({ cwd = process.cwd(), env = process.env, origin, noBrowser = false, offline = false, model = null, clientFactory = config => new VecteurClient(config) } = {}) {
     super();
     this.cwd = cwd; this.env = env; this.noBrowser = noBrowser; this.clientFactory = clientFactory;
-    this.answers = answers;   // a person types here (a terminal, not a pipe): the turn may ask and wait (v8.1 row 1i)
     this.origin = resolveOrigin(env, undefined, origin);
     this.status = "Starting"; this.draft = ""; this.project = null; this.run = null; this.binding = null;
-    this.attachments = []; this.model = model; this.depth = null; this.closed = false; this.busy = false;
+    this.attachments = []; this.model = model; this.closed = false; this.busy = false;
     // The use case `/workflow <id>` started this draft from: the next admitted send names it (spec §4.4), then it is dropped.
     this.workflow = null;
-    // Every text the product put in the prompt since the last send (a /choices follow-up, a /workflow scaffold): its URLs
+    // Every text the product put in the prompt since the last send (a /workflow scaffold): its URLs
     // go as `placed`, never as the person's (read door R6; the web composer's `placed`, frontend/src/run/compose.ts).
     this.placed = [];
     this.followController = null; this.prompt = null; this.generation = 0;
@@ -77,11 +87,10 @@ export class Session extends EventEmitter {
     this.change();
   }
 
-  async choose(title, options, { typed = false, multiple = false, liveTitle, call } = {}) {
+  async choose(title, options, { typed = false, multiple = false, liveTitle } = {}) {
     if (this.prompt) throw new CliError("prompt_busy", "Answer the current question first");
     return new Promise((resolveChoice, reject) => {
-      this.prompt = { id: ++this.promptGeneration, title: liveTitle ?? title, card: liveTitle ? title : undefined, options, typed, multiple,
-        ...(call ? { call } : {}) };   // `call`: the agent's question this prompt answers (`question`), withdrawn when it closes
+      this.prompt = { id: ++this.promptGeneration, title: liveTitle ?? title, card: liveTitle ? title : undefined, options, typed, multiple };
       this.resolvePrompt = answer => { this.prompt = null; this.resolvePrompt = null; this.rejectPrompt = null; this.change(); resolveChoice(answer); };
       this.rejectPrompt = reject;
       this.change();
@@ -231,7 +240,7 @@ export class Session extends EventEmitter {
     if (previousAccount && previousAccount !== account.id && !(unsigned && transferUnsigned)) {
       clearTimeout(this.draftTimer); this.registry?.saveDraft(this.draft, this.workflow); this.draft = "";
       this.followController?.abort(); this.generation++; this.run = null; this.project = null; this.binding = null; this.attachments = [];
-      this.model = null; this.depth = null; this.projectName = null; this.lastPrintedRun = null; this.workflow = null; this.placed = [];
+      this.model = null; this.projectName = null; this.lastPrintedRun = null; this.workflow = null; this.placed = [];
     }
     this.account = account;
     this.activeCredential = { kind: this.env.VECTEUR_TOKEN ? 'environment' : 'stored', token };
@@ -304,7 +313,7 @@ export class Session extends EventEmitter {
           this.status = "Running";
           this.change(); void this.follow().catch(error => this.report(error));
         }
-        else { this.status = newest.terminal; if (await this.announceRun()) { await this.announceFooter(this.project.id); await this.afterRun(this.run); this.offerDeep(); } this.change(); await this.offerSaves(); }
+        else { this.status = newest.terminal; if (await this.announceRun()) { await this.announceFooter(this.project.id); await this.afterRun(this.run); } this.change(); await this.offerSaves(); }
       } else { this.run = null; this.change(); }
     }
   }
@@ -328,19 +337,6 @@ export class Session extends EventEmitter {
     catch { /* A missing cost read is explicitly unavailable, never a guessed amount. */ }
     if (this.run === run && !this.closed) this.message(turnFooter(run, cost), "turn-footer", { run, value: cost });
   }
-
-  /** Deep engineering per ask (D-342): after a completed quick answer of the writer, on a plan that includes Deep, one
-   *  short line names /deep, once per session, as the web's one-line offer does; what Deep does and costs is the
-   *  server's sentence, which /deep prints when it turns Deep on. Nothing reaches the agent. */
-  offerDeep() {
-    const run = this.run, deep = this.deepCapability();
-    if (this.deepOffered || this.closed || !run || run.terminal !== "completed" || run.review || run.depth === "deep" || this.depth === "deep"
-      || deep?.state !== "available") return;
-    this.deepOffered = true;
-    this.message("Quick answer. /deep turns Deep on for your next asks.");
-  }
-
-  deepCapability() { return this.account?.capabilities?.find(row => row.id === "deep_engineering" && row.affordance === "composer-preference"); }
 
   recoverDraft() {
     return this.transition(async () => {
@@ -413,21 +409,7 @@ export class Session extends EventEmitter {
       return;
     }
     if (this.run?.open) {
-      // v8.1 row 1i slice 3: a person typing here adds the text to the running turn when the runner takes messages for
-      // it (its own turn, RUNNER_STEER on); otherwise, one turn at a time: the draft waits for the turn to end.
       this.setDraft(text);
-      if (this.answers && !this.prompt) {
-        try {
-          await this.client.runMessage(this.run.run_id, text.trim());
-          this.setDraft(""); this.status = "Message sent — waiting for the agent to reach it"; this.change();
-          return;
-        } catch (error) {
-          const kept = { steer_limit: "The Run has not reached your last message yet — draft kept; send it once it has",
-            question_open: "The Run is waiting for your answer to its question — answer it first; draft kept" }[error.code];
-          if (kept) { this.status = kept; this.change(); return; }
-          if (!["run_not_steerable", "run_not_yours"].includes(error.code)) throw error;
-        }
-      }
       this.status = "This Run is still working — draft kept; send it when the Run ends"; this.change();
       return;
     }
@@ -493,10 +475,9 @@ export class Session extends EventEmitter {
           || a.source_handle.acquisition_ref.localeCompare(b.source_handle.acquisition_ref));
         const body = { ask: text, attachments: selections.map(item => item.source_handle),
           parent_state_hash: newest?.state_hash ?? null, ui_context: { layout: 'folder' },
-          ...(selections.length ? { selections } : {}), ...(this.model ? { model_choice: this.model } : {}), ...(this.depth ? { depth: this.depth } : {}),
+          ...(selections.length ? { selections } : {}), ...(this.model ? { model_choice: this.model } : {}),
           ...(this.workflow ? { workflow: this.workflow } : {}),
-          ...(placedUrls(this.placed, text).length ? { placed: placedUrls(this.placed, text) } : {}),
-          ...(this.answers ? { interactive: true } : {}) };   // v8.1 row 1i: a person here answers the turn's questions (pipes, print mode and MCP never)
+          ...(placedUrls(this.placed, text).length ? { placed: placedUrls(this.placed, text) } : {}) };
         return this.admitPendingLocked(this.registry.reserveRun(project.id, body, draftRef));
       }, this.env);
       void this.follow().catch(error => this.report(error));
@@ -539,7 +520,7 @@ export class Session extends EventEmitter {
     if (this.draft === pending.body.ask) { clearTimeout(this.draftTimer); this.draft = ""; }
     this.attachments = []; this.workflow = null; this.placed = [];
     this.message(pending.body.ask, "user");
-    this.run = { ...ack, ask: pending.body.ask, ...(pending.body.depth ? { depth: pending.body.depth } : {}), events: [], terminal: "", open: true };
+    this.run = { ...ack, ask: pending.body.ask, events: [], terminal: "", open: true };
     this.status = "Running"; this.change();
   }
 
@@ -571,16 +552,14 @@ export class Session extends EventEmitter {
           const direct = await this.client.runEvents(run.run_id, event => {
             if (generation !== this.generation) return;
             run.events.push(event); this.status = "Running"; this.change();
-            this.question(run, event);
           }, controller.signal, [...run.events]);
           if (generation !== this.generation) return;
-          this.run = { ...direct, accepted_at: run.accepted_at, ask: run.ask, ...(run.depth ? { depth: run.depth } : {}), ...(run.review ? { review: true } : {}), open: !direct.terminal };
+          this.run = { ...direct, accepted_at: run.accepted_at, ask: run.ask, ...(run.review ? { review: true } : {}), open: !direct.terminal };
           this.status = direct.terminal === "budget" ? "Paused at a limit" : direct.terminal;
-          const announced = await this.announceRun();
+          await this.announceRun();
           if (generation !== this.generation) return;
           await this.announceFooter(projectId);
           if (generation === this.generation) await this.afterRun(this.run);
-          if (announced && generation === this.generation) this.offerDeep();
           this.change(); await this.offerSaves().catch(error=>this.report(error)); return;
         } catch (error) {
           if (controller.signal.aborted || this.closed || generation !== this.generation) return;
@@ -591,49 +570,6 @@ export class Session extends EventEmitter {
         }
       }
     } finally { controller.abort(); }
-  }
-
-  /**
-   * v8.1 row 1i: a question the running turn asks (a `tool_call` with `ask`) is put to this session as a prompt; a
-   * stored result of that call (answered on the web first, or closed at its time) withdraws the prompt, so nothing is
-   * asked twice. Numbers pick the offered choices, d (or nothing) leaves it to the agent, anything else is the answer in
-   * the engineer's words, sent as the web sends them (frontend/src/run/asking.ts `replyOf`): each after its question, and
-   * the sentence for those left, without which the runner refuses a card answered in part. The runner decides whether this member may answer (only the one who asked the Run).
-   */
-  question(run, event) {
-    if (event.kind === "tool_result" && this.prompt?.call === event.payload?.call_id) { this.cancelPrompt(); return; }
-    const ask = event.kind === "tool_call" ? event.payload?.ask : null;
-    if (!ask || !Array.isArray(ask.questions) || run.events.some(known => known.kind === "tool_result" && known.payload?.call_id === event.payload.call_id)) return;
-    if (this.prompt) { this.message("The agent asks a question; answer it on the web, or here once the current prompt is closed."); return; }
-    void this.answerQuestion(run, event.payload.call_id, ask).catch(error => {
-      if (error.code !== "action_cancelled") this.report(error);
-    });
-  }
-
-  async answerQuestion(run, callId, ask) {
-    const until = new Date(ask.until * 1000);
-    const clock = `${String(until.getHours()).padStart(2, "0")}:${String(until.getMinutes()).padStart(2, "0")}`;
-    const answers = {}; const typed = []; let left = 0;
-    for (const item of ask.questions) {
-      const options = item.options.map((option, at) => `${at + 1}. ${option.label}${option.description ? ` — ${option.description}` : ""}`);
-      const title = `${item.question}\n${options.join("\n")}\nEnter ${item.multiple ? "numbers separated by commas" : "a number"}, your own words, or d to decide for me. Waits until ${clock}.`;
-      const reply = String(await this.choose(title, [], { typed: true, call: callId })).trim();
-      if (!reply || reply.toLowerCase() === "d") {
-        if (ask.questions.length === 1) return this.client.runAnswer(run.run_id, callId, { choice: "decline" });
-        left += 1; continue;
-      }
-      const picked = reply.split(/[\s,]+/).map(Number);
-      if (picked.every(at => Number.isInteger(at) && at >= 1 && at <= item.options.length) && new Set(picked).size === picked.length
-          && (item.multiple || picked.length === 1)) {
-        const labels = picked.map(at => item.options[at - 1].label);
-        answers[item.question] = item.multiple ? labels : labels[0];
-      } else typed.push([item.question, reply]);
-    }
-    const picks = Object.keys(answers).length;
-    if (!picks && !typed.length) return this.client.runAnswer(run.run_id, callId, { choice: "decline" });
-    const text = typed.length === 1 && !left && picks === ask.questions.length - 1 ? typed[0][1]
-      : [...typed.map(([question, words]) => `"${question}": ${words}`), ...(left ? ["Decide the rest for me."] : [])].join("\n");
-    return this.client.runAnswer(run.run_id, callId, { choice: "answer", ...(picks ? { answers } : {}), ...(text ? { text } : {}) });
   }
 
   attach(path) { return this.transition(() => this.selectAttachment(path)); }
@@ -1024,7 +960,6 @@ export class Session extends EventEmitter {
         this.message(verifyLines(sheetOf(study), reviews));
         return;
       }
-      if (run.terminal === "completed" && project.role !== "VIEWER") await this.offerChoices(run);
       if (this.verifyOffered || run.terminal !== "completed" || project.role === "VIEWER") return;
       const event = run.events.findLast(item => item.kind === "study");
       if (!event) return;
@@ -1039,68 +974,6 @@ export class Session extends EventEmitter {
     } catch (error) {
       if (review) this.message("Verify's reading could not be read now; it is in the Study on the web, or run /verify again later.");
     }
-  }
-
-  /** After a completed writer answer: one dim offer of `/choices`, once per answer, only where the card can be read (the
-   * account says the service has it on, the Organization is opened and the plan has it: `choices_card`; elsewhere no
-   * read is made; and the answer is this engineer's own). One read, which spends nothing; any refusal paints nothing
-   * (design TEAMSYNC/DESIGN.md C2: no offer, no plan sentence). */
-  async offerChoices(run) {
-    const project = this.project;
-    if (this.account?.choices_card !== true || !run?.run_id || this.choicesOffered === run.run_id) return;
-    try { await this.client.choices(project.id, run.run_id); }
-    catch (error) { if (error.code !== "choices_unknown") return; }
-    if (this.project !== project || this.choicesOffered === run.run_id) return;
-    this.choicesOffered = run.run_id;
-    this.message(CHOICES_WORDS.hint, "hint");
-  }
-
-  /** `/choices`: the choices card of the answer this terminal shows, started when there is none (the engineer typed it:
-   * one card per answer, idempotent at the runner), read until it ends and printed as text; then one question puts a
-   * follow-up drafted from one item in the prompt, only over an empty prompt. Nothing is sent: the engineer edits and
-   * sends it. A refusal is one sentence; where the card is not offered at all it says so in one neutral line. */
-  choicesCard({ poll = 2_000, tries = 45 } = {}) {
-    return this.transition(async () => {
-      this.requireLogin();
-      const project = this.project, run = this.run;
-      if (!project) throw new CliError("project_unavailable", "Choose a Project first with /project");
-      if (!run?.run_id || run.review || run.terminal !== "completed") throw new CliError("choices_no_answer", "There is no finished answer here to read the choices of.");
-      const said = error => {
-        const sentence = choicesRefusal(error.code);
-        if (sentence) { this.message(sentence); return true; }
-        if (["choices_off", "choices_unavailable", "run_not_found", "route_not_found"].includes(error.code)) { this.message("There is no choices card for this answer."); return true; }
-        return false;
-      };
-      const read = () => this.client.choices(project.id, run.run_id);
-      let value;
-      try { value = await read(); }
-      catch (error) {
-        if (error.code !== "choices_unknown") { if (said(error)) return; throw error; }
-        try { await this.client.choices(project.id, run.run_id, { start: true }); }
-        catch (startError) { if (said(startError)) return; throw startError; }
-        value = { status: "running" };
-      }
-      if (value.status === "running") this.message(CHOICES_WORDS.running, "hint");
-      for (let n = 0; value.status === "running" && n < tries; n++) {
-        await new Promise(resolve => setTimeout(resolve, poll));
-        if (this.project !== project || this.run !== run) return;
-        value = await read();
-      }
-      if (this.project !== project || this.run !== run) return;
-      if (value.status === "running") { this.message(CHOICES_WORDS.slow); return; }
-      if (!value.record) { this.message(unmade(value)); return; }
-      this.message(choicesLines(value.record));
-      const items = value.record.choices;
-      if (!items.length || project.role === "VIEWER") return;
-      const pick = await this.choose(CHOICES_WORDS.pick, [
-        ...items.map((item, index) => ({ label: `${index + 1}  ${String(item.choice).replace(/\s+/g, " ").trim()}`, value: String(index) })),
-        { label: CHOICES_WORDS.noDraft, value: "none" },
-      ]);
-      if (pick === "none" || this.project !== project) return;
-      if (this.draft.trim()) { this.message(CHOICES_WORDS.holds); return; }
-      this.draftPlaced(draftOf(items[Number(pick)]));
-      this.message(CHOICES_WORDS.drafted, "hint");
-    });
   }
 
   /** `/verify`: the shipped independent review Run on the current Project's latest study, after its cost is confirmed.
@@ -1185,16 +1058,7 @@ export class Session extends EventEmitter {
   }
 
   modeDetails() {
-    return `Execution: Vecteur cloud\nPayer: Project organization ${this.account?.org_id ?? "(sign in first)"}\nNext model: ${this.view().model}\nDeep engineering: ${this.depth === "deep" ? "on" : "off (quick; /deep turns it on)"}\nLast Run model: ${this.run?.requested_route_id || "not known"}`;
-  }
-
-  /** Deep engineering per ask (D-342): off (quick) until /deep turns it on for the next asks; /deep again turns it off.
-   *  The server refuses deep on Free (deep_unentitled) with the upgrade it names. */
-  toggleDeep() {
-    this.depth = this.depth === "deep" ? "quick" : "deep";
-    const reason = this.deepCapability()?.reason;
-    this.message(this.depth === "quick" ? "Deep engineering off: your next asks are quick."
-      : `Deep engineering on for your next asks, until /deep again.${reason ? ` ${reason}` : ""}`);
+    return `Execution: Vecteur cloud\nPayer: Project organization ${this.account?.org_id ?? "(sign in first)"}\nNext model: ${this.view().model}\nLast Run model: ${this.run?.requested_route_id || "not known"}`;
   }
 
   statusDetails() {

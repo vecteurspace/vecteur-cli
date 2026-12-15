@@ -411,7 +411,7 @@ const footerRow = (left, right, columns, theme, leftRole = "secondary", rightRol
   return `  ${paint(l, leftRole, theme)}${r ? " ".repeat(Math.max(2, room - measure(l) - measure(r))) + paint(r, rightRole, theme) : ""}`;
 };
 
-/** The agent's own task list under the working line, open while the turn runs (the web's TurnTasks): how far it is,
+/** The agent's own task list under the working line, open while the turn runs: how far it is,
  * then one row per task, at most TASK_ROWS. Once the turn is settled the answer keeps the first row only. */
 const TASK_BOX = { completed: "☒", in_progress: "◼", pending: "☐" }, TASK_ROWS = 8;
 function taskRows(items, width, theme) {
@@ -458,10 +458,9 @@ export function richLayout(view, composer, cursor, options = {}) {
   const account = view.account ? (workspaces.find(row => row.id === view.project?.workspace_id) ?? workspaces[0])?.name ?? "Signed in"
     : view.offline ? "Offline" : "Not signed in";
   const projectLabel = view.projectLabel ?? view.project?.name ?? "New Project on first send";
-  const depth = view.depth === "deep" ? "◐ deep · /deep" : view.depth === "quick" ? "○ quick · /deep" : "";
   // While the header is live it owns the route; afterwards the footer does.
   const context = [account, projectLabel === "New Project on first send" ? "New project" : projectLabel,
-    ...(view.header ? [] : [view.model, execution(view)]), depth].filter(Boolean).join(" · ");
+    ...(view.header ? [] : [view.model, execution(view)])].filter(Boolean).join(" · ");
   // A closed Run's state and clock are the completion line's; the footer does not repeat them.
   const closedState = view.run?.terminal && String(view.status ?? "").startsWith(view.run.terminal);
   const notice = QUIET.has(view.status ?? "") || closedState ? "" : view.status;

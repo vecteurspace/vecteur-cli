@@ -1,4 +1,4 @@
-// GENERATED from frontend/src/run/verify-rule.ts; no runtime frontend dependency.
+// Read-only interpretation of the verification receipts in archived Studies.
 export const VERIFY_TIMING = 'It stops after 20 minutes at most, and counts against your plan like a turn: the model provider’s charge with Vecteur’s service.';
 export const VERIFY_BEFORE = 'A Verify run checked it before the study changed.';
 export const VERIFY_STATES = ['confirmed', 'differs', 'not verified'];

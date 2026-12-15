@@ -1,25 +1,18 @@
-import { existsSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { CliError, isRequestKey, isStateHash } from "./client.js";
-
-/** Whether this copy carries the local door (row 4h, localstate.js): the test build does, the published package does
- * not until the owner's GO (ruling R12; scripts/pack-door.mjs makes the test build). Without it bare `vecteur` and its
- * help are 0.18.7's. */
-const doorModule = new URL("./localstate.js", import.meta.url);
-export const LOCAL_DOOR = doorModule.protocol === "file:" && existsSync(fileURLToPath(doorModule));   // a bundler's URL: none
 
 /**
  * The one door's grammar (A5 §2.4). Bare `vecteur` and a positional prompt start work here; `-p` answers once (print).
- * The engine's verbs, the older aliases, `status`, the folder lists and every send of a folder left in v8.2 (row 2e):
- * for one release each is answered `verb_moved` with what still works (`MOVED`, main resolves the engine's place).
- * `-p` used the old way, as `--project`, is refused and never guessed (F20).
+ * The older aliases and every send of a folder left in v8.2 (row 2e) are answered `verb_moved` with what
+ * still works. `-p` used the old way, as `--project`, is refused and never guessed (F20).
  */
 export const HELP = `Vecteur: space engineering you can check, keep and share.
 
 Usage: vecteur [options] [prompt]   start working here: your agent, or Vecteur's
        vecteur -p "<prompt>"         answer once and exit (scripts)
 
+  connect [claude|codex] connect this Project to your assistant in this folder
   sync <project> [dir]   take a Vecteur Cloud project into a new folder
+  system [command]       look, try, propose or withdraw a change
   login | logout   sign in with your browser, or sign out
 
 Options
@@ -27,9 +20,7 @@ Options
                        --json, --timeout <seconds>
   -c, --continue       continue this folder's last session;  -r, --resume [id]
   -m, --model <model>  -C <dir>  --agent claude|codex  --cloud
-${LOCAL_DOOR ? `  --no-state           a start here writes SYSTEM-STATE.md, system-state/ and .vecteur/system.json
-                       for your agent; this skips it (also VECTEUR_NO_STATE=1)
-` : ""}  -h, --help           -V, --version
+  -h, --help           -V, --version
 
 More: vecteur tabs · setup claude|codex · doctor · update · help advanced
 `;
@@ -39,12 +30,16 @@ export const ADVANCED = `Advanced: scripts and the cloud API
   project list | project create <name> [--workspace <name-or-id>] | project use <name-or-id> | project get <id>
   run submit [--project <id>] --ask <prompt> [--parent <state-hash>]   continues the Project's head; --parent admits it only if that is still the head
   run submit --no-wait --request-key K [--parent H|none] [--attach PATH…] --project ID --ask ASK --json
-  run submit … --part <id>   the part of the Project's System the ask is made from (power, launch-loads, s2-power); its values land there
+  system look [--project <id>] [--json]   read studies, checks, questions and requests
+  system try|propose|withdraw '<json>'     supply base and args, plus idem for a write
+  run submit … --base N [--figures HASH]   use view.head and a study receipt from system look --json
+                         --base or --no-files sends no new files unless attached. Prior conversation can still be used.
+  run submit … --workflow ID   name the catalogue entry you chose. Only your edited --ask instructs the agent.
   run get <id> | run events <id> | run export <id> [--output <dir>] [--project <id>]
   artifact get <id> [--output <path>] [--project <id>]
   workflow list | workflow show <id>
   whoami           the signed-in account, read from the origin
-  mcp              serve the Vecteur MCP on stdio (what setup registers with your agent)
+  mcp [--project <id>]   serve the Vecteur MCP on stdio (what setup and connect register with your agent)
   logout --local   delete this machine's login without reaching the origin
   tabs             Vecteur, Claude and Codex in one terminal; Ctrl+Space then v, c, x or q (Space: the tab's own Ctrl+Space)
   statusline       Vecteur's row in Claude Code's status line, from cache (--refresh reads it again)
@@ -56,25 +51,16 @@ export const ADVANCED = `Advanced: scripts and the cloud API
 -p means --print now; name a Project with --project <id>.
 `;
 
-/** The engine's verbs `vecteur` passed to `ve` until v8.2, `open` (its `view`) and `status` (its `status`): each moved to the
- * engine itself, as `sync` with the engine's own flags did. */
-export const ENGINE_VERBS = new Set(["check", "init", "what-if", "view", "log", "catalog", "set", "approve",
-  "freeze", "unfreeze", "promote", "steer", "graph", "checks", "wave", "waves", "watch", "state", "items", "workspace",
-  "install", "open", "status"]);
-const ENGINE_SYNC_FLAGS = new Set(["--dry-run", "--dry", "--validate-only", "--exit-code"]);
-const OWN_VERBS = new Set(["login", "logout", "whoami", "sync", "doctor", "update", "setup", "project", "workflow", "run", "artifact", "mcp"]);
+const OWN_VERBS = new Set(["login", "logout", "whoami", "sync", "doctor", "update", "setup", "project", "workflow", "run", "artifact", "mcp", "system"]);
 const VALUED = new Set(["-C", "--agent", "-m", "--model", "--output-format", "--timeout", "--origin", "--project", "--ask", "-a",
-  "--workspace", "--output", "--parent", "--request-key", "--part"]);
+  "--workspace", "--output", "--parent", "--request-key", "--base", "--figures", "--workflow"]);
 const SENT_NOTHING = "Vecteur Cloud no longer takes a folder back; nothing was sent.";
 
-/** For one release (v8.2 row 2e), what a verb that left says instead: `{kind: "moved", verb, engine}` names the engine's
- * verb (main prints where `ve` is found), `{kind: "moved", verb, sentence}` the door's own way. Nothing is sent. */
+/** What a verb that left in v8.2 (row 2e) says instead: `{kind: "moved", verb, sentence}`, the door's own way. Nothing is
+ * sent. */
 function moved(args, at, verb) {
   const rest = args.slice(at + 1), word = rest.find(arg => !arg.startsWith("-"));
   const gone = (shown, sentence) => ({ kind: "moved", verb: shown, sentence });
-  if (verb === "help" && rest[0] === "engine") return { kind: "moved", verb: "vecteur help engine", engine: "help" };
-  if (ENGINE_VERBS.has(verb)) return { kind: "moved", verb: `vecteur ${verb}`, engine: verb === "open" ? "view" : verb };
-  if (verb === "sync" && args.some(arg => ENGINE_SYNC_FLAGS.has(arg))) return { kind: "moved", verb: "vecteur sync", engine: "sync" };
   if (verb === "sync" && args.includes("--share")) return gone("vecteur sync --share", `\`vecteur sync --share\` is no longer available. ${SENT_NOTHING}`);
   if (verb === "sync" && args.includes("--into")) return gone("vecteur sync --into", "`vecteur sync --into` moved: run `vecteur sync <project> [dir]`.");
   if (verb === "push" || (verb === "study" && word === "push")) return gone(`vecteur ${verb === "push" ? "push" : "study push"}`, `\`vecteur ${verb === "push" ? "push" : "study push"}\` is no longer available. ${SENT_NOTHING}`);
@@ -105,11 +91,10 @@ function firstWord(args) {
   return -1;
 }
 
-/** `--no-auto-update`, `--no-observe` and `--no-state` go with any command (before a `--`): they are the CLI's, never a verb's or the
- * engine's. */
+/** `--no-auto-update` and `--no-observe` go with any command (before a `--`): they are the CLI's, never a verb's. */
 export function parseCommand(argv) {
   const args = [...argv], flags = {};
-  for (const [flag, key] of [["--no-auto-update", "noAutoUpdate"], ["--no-observe", "noObserve"], ["--no-state", "noState"]]) {
+  for (const [flag, key] of [["--no-auto-update", "noAutoUpdate"], ["--no-observe", "noObserve"]]) {
     const literal = args.indexOf("--"), at = args.findIndex((arg, i) => arg === flag && (literal < 0 || i < literal));
     if (at >= 0) { args.splice(at, 1); flags[key] = true; }
   }
@@ -146,6 +131,7 @@ function parse(argv) {
     return { kind: "statusline", refresh: args.length === 2 };
   }
   if (verb === "observe" && at === 0) return parseObserve(args.slice(1));
+  if (verb === "connect" && at === 0) return here(parseConnect(args.slice(1)));
   // `--origin <url>` and `--json` may also come before the word, as they may for every other verb.
   if (verb === "sync" && args.slice(0, at).every((arg, i, head) => arg === "--json" || arg === "--origin" || head[i - 1] === "--origin")) {
     return here(parseSync([...args.slice(at + 1), ...args.slice(0, at)]));
@@ -167,6 +153,20 @@ function parseSync(args) {
     + "Take a Vecteur Cloud project into a new folder with `vecteur sync <project> [dir]`." };
   if (o.words.length > 2) throw usage("vecteur sync <project> [dir]");
   return { kind: "study_pull", projectId: o.words[0], into: o.words[1] ?? o.words[0], origin: o.origin, json: o.json };
+}
+
+/** `connect [claude|codex] [--project <id>] [--origin <url>] [--json]`: the local configuration that adds this Project's system to the
+ * person's own Claude Code or Codex (both lines when none is named). */
+function parseConnect(args) {
+  const o = { kind: "connect", vendor: undefined, project: undefined, origin: undefined, json: false };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--json" && !o.json) o.json = true;
+    else if ((arg === "--project" || arg === "--origin") && o[arg.slice(2)] === undefined && value(args[i + 1])) o[arg.slice(2)] = args[++i];
+    else if (["claude", "codex"].includes(arg) && o.vendor === undefined) o.vendor = arg;
+    else throw usage("vecteur connect [claude|codex] [--project <id>]");
+  }
+  return o;
 }
 
 /** `vecteur observe [off|on|forget <session>|forget --all|send [--transcript <file>] [--session <id>] [--from n] [--to n] [--json]]`
@@ -285,17 +285,25 @@ function parseVerb(argv) {
   const workspace = takeOption("--workspace");
   const output = takeOption("--output");
   const parent = takeOption("--parent");
-  const noWait = takeFlag("--no-wait"), requestKey = takeOption("--request-key"), part = takeOption("--part");
+  const noWait = takeFlag("--no-wait"), requestKey = takeOption("--request-key");
   if (parent !== undefined && (!(isStateHash(parent) || noWait && parent === "none") || args[0] !== "run" || args[1] !== "submit")) {
     throw usage();
   }
-  if (part !== undefined && (!/^[a-z0-9_-]{1,64}$/.test(part) || args[0] !== "run" || args[1] !== "submit")) throw usage();
+  const revision = takeOption("--base"), share = takeOption("--figures"), workflow = takeOption("--workflow");
+  const noFiles = takeFlag("--no-files");
+  if (noFiles || [revision, share, workflow].some(option => option !== undefined)) {
+    if (args[0] !== "run" || args[1] !== "submit" || (noFiles && paths.length)
+        || (revision !== undefined && (!/^(0|[1-9][0-9]*)$/.test(revision) || !Number.isSafeInteger(Number(revision))))
+        || (share !== undefined && !isStateHash(share))) throw usage();
+  }
+  const task = { ...(revision === undefined ? {} : { base: Number(revision) }),
+    ...(share && { share }), ...(workflow && { workflow }), ...(noFiles && { noFiles }) };
   if (args.some((arg) => typeof arg === "string" && arg.startsWith("-"))) throw usage();
   if (noWait || requestKey !== undefined || paths.length) {
     const common = !noBrowser && !checkUpdate && !yes && !local && workspace === undefined && output === undefined;
     if (common && args.length === 2 && args[0] === "run" && args[1] === "submit" && noWait && value(ask)) {
       if (!isRequestKey(requestKey)) throw new CliError("request_key_invalid", "--request-key requires 8–64 letters, digits, _ or -");
-      return { kind: "run_start", projectId, ask, requestKey, parent: parent === "none" ? null : parent, paths, part, origin, json };
+      return { kind: "run_start", projectId, ask, requestKey, parent: parent === "none" ? null : parent, paths, ...task, origin, json };
     }
     throw usage();
   }
@@ -304,10 +312,24 @@ function parseVerb(argv) {
     return { kind: "update", origin, check: checkUpdate, yes };
   }
   if (checkUpdate || yes) throw new CliError("usage_invalid", "--check and --yes apply only to update");
+  if (args[0] === "system" && !noBrowser && !local && [ask, workspace, output].every(x => x === undefined)) {
+    const action = args[1];
+    if (action === "look" && args.length === 2) return { kind: "system", projectId, origin, json, action };
+    if (args.length === 3 && ["try", "propose", "withdraw"].includes(action)) {
+      let body;
+      try { body = JSON.parse(args[2]); } catch { throw usage(); }
+      if (body && typeof body === "object" && body.args && Number.isSafeInteger(body.base)) {
+        return { kind: "system", projectId, origin, json, action, body };
+      }
+    }
+    throw usage();
+  }
   const extra = json || origin !== undefined || noBrowser || local
     || projectId !== undefined || ask !== undefined || workspace !== undefined || output !== undefined;
   if (args.length === 1 && args[0] === "doctor" && !extra) return { kind: "doctor" };
   if (args.length === 1 && args[0] === "mcp" && !extra) return { kind: "mcp" };
+  if (args.length === 1 && args[0] === "mcp" && value(projectId) && !json && origin === undefined && !noBrowser && !local
+      && ask === undefined && workspace === undefined && output === undefined) return { kind: "mcp", projectId };
   if (!extra && args.length === 2 && args[0] === "setup") return { kind: "setup", vendor: args[1] };
   if (args[0] === "project" && projectId === undefined && ask === undefined && output === undefined && !noBrowser && !local) {
     if (args.length === 3 && args[1] === "create" && value(args[2])) return { kind: "project_create", name: args[2], workspace, origin, json };
@@ -330,7 +352,7 @@ function parseVerb(argv) {
   }
   if (args.length === 2 && args[0] === "run" && args[1] === "submit"
       && (projectId === undefined || value(projectId)) && value(ask) && output === undefined) {
-    return { kind: "run_submit", projectId, ask, parent, part, origin, json };
+    return { kind: "run_submit", projectId, ask, parent, ...task, origin, json };
   }
   if (args.length === 3 && args[0] === "run" && ["get", "events"].includes(args[1]) && value(args[2]) && plain) {
     return { kind: `run_${args[1]}`, id: args[2], origin, json };

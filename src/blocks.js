@@ -39,7 +39,7 @@ export function runTasks(events = []) {
   return events.reduce((last, event) => event.kind === "tasks" && (!last || event.seq >= last.seq) ? event : last, null)?.payload.items ?? [];
 }
 
-/** How far the list is, the web's words (TurnTasks.vue): `Task list: 1 of 3 done`, and while the turn runs, the task in
+/** How far the list is, and while the turn runs, the task in
  * progress, by its present-continuous wording when the agent gave one. */
 export function taskSummary(items, running = false) {
   const done = items.filter(item => item.status === "completed").length;

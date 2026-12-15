@@ -32,10 +32,6 @@ const MAX_EVENTS = 10_000;
 /** Refusals that are final for a submission (nothing was admitted, nothing will be) and carry the owner's sentence. */
 export const OWNER_WORDED = Object.freeze(["not_supported", "project_read_only"]);
 const CAS_REF_SHAPE = /^sha256:([0-9a-f]{64})$/;
-/** The choices card's record schemas this CLI reads (runner/choices.schema.json): v2 adds `set_aside.markup` (T4) and
- * the item kind "other". */
-const CHOICES_SCHEMAS = Object.freeze(["vecteur.choices.v1", "vecteur.choices.v2"]);
-
 export const isRequestKey = value => typeof value === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(value);
 
 /**
@@ -199,6 +195,16 @@ function exactKeys(value, keys) {
     && Object.keys(value).sort().join("\n") === [...keys].sort().join("\n");
 }
 
+/** The caller chooses a revision from system look. Never resolve a newer selection on a retry. */
+export function runContext({ base, share, workflow }) {
+  const fields = workflow === undefined ? {} : { workflow };
+  if (base === undefined && share === undefined) return fields;
+  if (!Number.isSafeInteger(base) || base < 0 || (share !== undefined && !isStateHash(share))) {
+    throw new CliError("selection_invalid", "Review vecteur system look --json. Use view.head and the selected study's receipt.");
+  }
+  return { ...fields, system: { base, design: share ?? null, reply: null } };
+}
+
 /**
  * The material a submit selects: the composer's exact shape (one exact-extract selection per
  * attached source, both lists in source order). Absent keeps the Project's carried sources.
@@ -206,7 +212,7 @@ function exactKeys(value, keys) {
 export function submissionMaterial(selections) {
   if (selections === undefined) return { attachments: [] };
   const key = (s) => `${s.source_handle.cas_ref}\n${s.source_handle.acquisition_ref}`;
-  if (!Array.isArray(selections) || selections.length === 0 || !selections.every(s =>
+  if (!Array.isArray(selections) || !selections.every(s =>
     exactKeys(s, ["source_handle", "offer_id", "selected_extract_ids", "method"])
     && exactKeys(s.source_handle, ["cas_ref", "acquisition_ref"])
     && /^sha256:[0-9a-f]{64}$/.test(s.source_handle.cas_ref) && typeof s.source_handle.acquisition_ref === "string"
@@ -298,11 +304,10 @@ export async function parseSse(response, runId, onEvent = null, startSeq = FIRST
   }
 }
 
-/** A history row as the newest-run overlay: the record, its acceptance time, its ask, `review` when it is a recomputation,
- *  and the depth it ran at when the record names one. */
-const newestRow = row => ({ ...row.response, accepted_at: row.accepted_at, ask: row.request.ask, ...(row.request.review ? { review: true } : {}),
-  ...(["quick", "deep"].includes(row.request.depth) ? { depth: row.request.depth } : {}) });
+/** A history row as the newest-run overlay: the record, its acceptance time, its ask, and `review` when it is a recomputation. */
+const newestRow = row => ({ ...row.response, accepted_at: row.accepted_at, ask: row.request.ask, ...(row.request.review ? { review: true } : {}) });
 
+const systemPath = projectId => `/api/projects/${encodeURIComponent(projectId)}/system`;
 export class VecteurClient {
   constructor(config = configuration(), fetchImpl = fetch) {
     this.config = config;
@@ -310,7 +315,7 @@ export class VecteurClient {
   }
 
   async request(method, path, { body, rawBody, contentType, sourceName, idempotencyKey, accept, acceptEncoding, signal,
-    lastEventId, anonymousReadiness = false } = {}) {
+    lastEventId, anonymousReadiness = false, worded = false } = {}) {
     // Anonymous: no credential and no client identity, for the public reads only (readiness, the workflows).
     if (anonymousReadiness && (method !== "GET" || !["/api/ready", "/api/workflows"].includes(path)
         || body !== undefined || rawBody !== undefined)) {
@@ -390,6 +395,8 @@ export class VecteurClient {
         let ownerMessage = "";
         let refused = null;
         let admission = null;
+        let said = false;
+        let conflicts = null;
         try {
           // THE GUARD RUNS ON REFUSALS TOO. It sat on the success path alone, so a 401 whose
           // body carried `vct_…` was read for its `error.code` and reported as `pat_revoked`:
@@ -451,6 +458,14 @@ export class VecteurClient {
               ownerMessage = "seat or Organization is inactive; next: contact your Organization owner or Vecteur support";
             }
             // The owner's own sentence for a door this product no longer has and for a read-only (v5) Project.
+            // The system's routes (v10): the engine's refusal is the person's sentence (a plain line, the guard above held), with
+            // the writes that crossed this one (`conflicts`: object key, sequence, pseudonymous actor).
+            if (worded && typeof error.message === "string" && error.message.length > 0 && error.message.length <= 512
+                && !/[\u0000-\u001f\u007f-\u009f]/.test(error.message)) {
+              ownerMessage = error.message; said = true;
+              if (Array.isArray(error.conflicts)) conflicts = error.conflicts.filter(row => row && typeof row.key === "string"
+                && Number.isSafeInteger(row.seq) && typeof row.actor === "string").slice(0, 50).map(({ key, seq, actor }) => ({ key, seq, actor }));
+            }
             if (OWNER_WORDED.includes(candidate) && typeof error.message === "string" && error.message.length > 0
                 && error.message.length <= 512 && !/[\r\n\0]/.test(error.message)) {
               ownerMessage = error.message;
@@ -483,6 +498,8 @@ export class VecteurClient {
           ownerMessage || `Public API refused request with HTTP ${response.status}`,
         );
         failure.status = response.status;
+        if (said) failure.worded = true;
+        if (conflicts) failure.conflicts = conflicts;
         if (admission) failure.admission = admission;
         throw failure;
       }
@@ -585,24 +602,6 @@ export class VecteurClient {
     return value;
   }
 
-  /** The choices card of one completed Run (Journal D-344, `GET|POST /api/projects/{p}/runs/{r}/choices`, runner schema
-   * vecteur.choices.v2, whose item `kind` may be "other", or v1 from a runner before the record rule): `status` is
-   * `running` until the card ends; POST asks for it. An origin without the route answers `route_not_found`, one with it off `choices_off`: the caller says
-   * so, this method only reads. */
-  async choices(projectId, runId, { start = false, signal } = {}) {
-    const value = await this.#json(start ? "POST" : "GET",
-      `/api/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/choices`, { signal });
-    if (start) return value;                                   // the acknowledgement; the card is read with GET
-    const text = v => typeof v === "string" && v.length <= 1000;
-    const card = value?.record;
-    if (!value || typeof value.status !== "string" || (card != null && !(CHOICES_SCHEMAS.includes(card.schema) && Array.isArray(card.choices)
-        && card.choices.length <= 5 && card.choices.every(row => ["choice", "chosen", "alternative", "effect"].every(key => text(row?.[key]))
-          && ["reading", "convention", "input", "method", "design", "other"].includes(row.kind))))) {
-      throw new CliError("choices_invalid", "Server returned a malformed choices card");
-    }
-    return value;
-  }
-
   async projectRename(projectId, name, signal = undefined) {
     const value = await this.#json("PATCH", `/api/projects/${encodeURIComponent(projectId)}`, { body: { name }, signal });
     if (!validateProject(value) || value.id !== projectId) throw new CliError("project_invalid", "Malformed renamed Project");
@@ -615,20 +614,6 @@ export class VecteurClient {
       body, idempotencyKey, signal,
     });
     if (!validateRunAck(value)) throw new CliError("run_ack_invalid", "Server returned malformed run acknowledgement");
-    return value;
-  }
-
-  /** The engineer's answer to the question a running turn asked (v8.1 row 1i): 202 once it reached the turn. */
-  async runAnswer(runId, callId, body, signal = undefined) {
-    const value = await this.#json("POST", `/api/runs/${encodeURIComponent(runId)}/clarifications/${encodeURIComponent(callId)}/answer`, { body, signal });
-    if (value?.run_id !== runId || value?.call_id !== callId || value?.status !== "sent") throw new CliError("answer_ack_invalid", "Malformed answer acknowledgement");
-    return value;
-  }
-
-  /** A message added to the engineer's own running turn (v8.1 row 1i slice 3): 202 once written to the turn. */
-  async runMessage(runId, text, signal = undefined) {
-    const value = await this.#json("POST", `/api/runs/${encodeURIComponent(runId)}/messages`, { body: { text }, signal });
-    if (value?.run_id !== runId || value?.status !== "sent") throw new CliError("message_ack_invalid", "Malformed message acknowledgement");
     return value;
   }
 
@@ -683,35 +668,6 @@ export class VecteurClient {
 
   async credentialSelfRevoke(signal = undefined) {
     return this.#json("DELETE", "/api/credentials/self", { signal });
-  }
-
-  /** The Project's System as the reader's Workspace tree (v8.5, CONTRACTS S1 and S3, `SystemTree`): the one route the
-   * CLI reads it through. `view` is asked (`team` or `mine`); the answer's `view` is what was laid (`project`, the
-   * Project's stored record as it stands, where the team side is not this member's: `team_side` says why), `record` the
-   * `vecteur.system.v2` document inline (null while none is built), `projects[0]` this Project, and the people and
-   * declarations its texts' person tokens name. A token read never takes a Pro place (R7): the backend decides, never
-   * this client. A runner with the System off answers `system_state_off`. */
-  async projectSystemTree(projectId, view, signal = undefined) {
-    const query = new URLSearchParams({ view });
-    const value = await this.#json("GET", `/api/projects/${encodeURIComponent(projectId)}/system/tree?${query}`, { signal });
-    const id = item => typeof item === "string" && item.length > 0 && item.length <= 256;
-    if (!exactKeys(value, ["schema", "tree", "view", "rebuilding", "unchanged", "record", "projects", "reader", "people", "declarations", "team_side", "more_projects"])
-        || value.schema !== "vecteur.system.tree/1" || !/^sha256:[0-9a-f]{64}$/.test(value.tree)
-        || !["project", "mine", "team"].includes(value.view) || !["off", "unavailable", "open", "full", "on"].includes(value.team_side)
-        || (value.view === "team" && value.team_side !== "on")            // the team side is laid only for a member who has it
-        || typeof value.rebuilding !== "boolean" || value.unchanged !== false   // no `have` is sent: never unchanged
-        || !(value.record === null || (typeof value.record === "object" && !Array.isArray(value.record)))
-        || !Array.isArray(value.projects) || !value.projects.length
-        || !value.projects.every(item => item && id(item.id) && (item.as_of_run === null || id(item.as_of_run)) && typeof item.laid === "boolean")
-        || value.projects[0].id !== projectId                               // the path's Project is laid first (S3)
-        || !(value.reader === null || typeof value.reader === "object")   // its line is in the index (S7); not read here
-        || !Array.isArray(value.people) || !value.people.every(item => exactKeys(item, ["id", "name"]) && id(item.id)
-          && (item.name === null || typeof item.name === "string"))
-        || !Array.isArray(value.declarations) || !value.declarations.every(item => item && id(item.id) && id(item.by))
-        || !Number.isSafeInteger(value.more_projects) || value.more_projects < 0) {
-      throw new CliError("system_invalid", "Server returned a malformed System tree");
-    }
-    return value;
   }
 
   async customerCost(projectId, signal = undefined) {
@@ -777,6 +733,27 @@ export class VecteurClient {
       if (response.body && !response.body.locked) await response.body.cancel().catch(() => {});
       response[RELEASE_TIMEOUT]?.();
     }
+  }
+
+  async system(projectId, action = "look", body, signal) {
+    const read = action === "look";
+    if (!read && !["try", "propose", "withdraw"].includes(action)) {
+      throw new CliError("decision_needs_session", "Open the Project in the browser to decide.");
+    }
+    const path = systemPath(projectId) + (read ? "" : "/" + action);
+    const result = await this.#json(read ? "GET" : "POST", path, { body, signal, worded: true });
+    const valid = read ? Number.isSafeInteger(result?.view?.head) && result.view.studies && result.view.questions
+      : action === "try" ? isStateHash(result?.view?.trial?.effect) : Number.isSafeInteger(result?.seq);
+    if (!valid) throw new CliError("system_invalid", "The service returned an unreadable Project response.");
+    return result;
+  }
+
+  /** Whether this Project's data may go to the person's own assistant (D-v10-7): the hosted MCP descriptor, or the origin's
+   * refusal with its reason (a restricted data policy). */
+  async systemConnect(projectId, signal = undefined) {
+    const value = await this.#json("GET", `${systemPath(projectId)}/connect`, { signal, worded: true });
+    if (value?.project?.id !== projectId || typeof value.project.name !== "string") throw new CliError("connect_invalid", "Server returned a malformed Connect descriptor");
+    return value;
   }
 
   /**
@@ -850,15 +827,16 @@ export class VecteurClient {
     return page;
   }
 
-  /** One bounded admission. Callers own the key; neither timeout nor conflict generates another. */
-  /** `workflow`: the use case the ask was filled from, named on the Run (spec §4.4); never on a review. `part`: the part
-   * of the Project's System the ask is made from (v9.0, S1), where the values it states land. */
-  async runStart(projectId, ask, { requestKey, parentStateHash, attachments, selections, depth, modelChoice, workflow, part, review, signal } = {}) {
+  /** The caller owns the key, reviewed revision and selection. No implicit grant on a retry. */
+  async runStart(projectId, ask, { requestKey, parentStateHash, attachments, selections, modelChoice,
+    workflow, base, share, review, signal } = {}) {
     let parent = parentStateHash;
     try {
       if (!isRequestKey(requestKey)) throw new CliError("request_key_invalid", "request_key must be 8–64 letters, digits, _ or -");
       if (parent !== undefined && parent !== null && !isStateHash(parent)) throw new CliError("parent_invalid", "Expected a state hash or null");
       if (parent === undefined) parent = (await this.projectNewestRun(projectId, signal))?.state_hash ?? null;
+      const context = runContext({ base, share, workflow });
+      if (context.system && selections === undefined) selections = [];
       let material = submissionMaterial(selections);
       if (attachments !== undefined) {
         if (!Array.isArray(attachments) || !attachments.every(handle => exactKeys(handle, ["cas_ref", "acquisition_ref"])
@@ -872,9 +850,8 @@ export class VecteurClient {
       }
       // A review (Verify) is the web's and /verify's body: its ask, the head as parent, nothing else.
       const body = review ? { ask, review: true, parent_state_hash: parent } : { ask, ...material, parent_state_hash: parent, ui_context: null,
-        ...(depth === undefined ? {} : { depth }),
         ...(modelChoice === undefined ? {} : { model_choice: modelChoice }),
-        ...(workflow === undefined ? {} : { workflow }), ...(part === undefined ? {} : { part }) };
+        ...context };
       return await withAdmissionLock(() => this.#startAdmission(projectId, body, requestKey, signal), this.localEnv ?? process.env);
     } catch (error) { throw this.#startFailure(error, requestKey, parent); }
   }
@@ -900,6 +877,9 @@ export class VecteurClient {
       return { ...ack, parent_state_hash: body.parent_state_hash };
     } catch (error) {
       if (error.admission === "refused" || ["state_fork", "state_busy", ...OWNER_WORDED].includes(error.code)) admissionResolved(id, env);
+      if (error instanceof CliError && error.code === "stale_base") {
+        throw Object.assign(new CliError("stale_base", "Review the current revision and figures with system look before sending again."), { worded: true });
+      }
       if (error instanceof CliError && ["state_fork", "state_busy"].includes(error.code)) {
         throw await this.#admissionRefused(error.code, projectId, body.parent_state_hash, signal);
       }
@@ -908,14 +888,17 @@ export class VecteurClient {
   }
 
   /** CLI-only request freezing. The immutable file owns retries; no file read/selection occurs on reuse. */
-  async runStartLocal(projectId, ask, { requestKey, parentStateHash, paths = [], part, cwd = process.cwd(), signal } = {}) {
+  async runStartLocal(projectId, ask, { requestKey, parentStateHash, paths = [], base, share, workflow, noFiles, cwd = process.cwd(), signal } = {}) {
     const env = this.localEnv ?? process.env;
     let parent = parentStateHash;
     try {
       if (!isRequestKey(requestKey)) throw new CliError("request_key_invalid", "request_key must be 8–64 letters, digits, _ or -");
       if (parent !== undefined && parent !== null && !isStateHash(parent)) throw new CliError("parent_invalid", "Expected a state hash or null");
+      if (noFiles && paths.length) throw new CliError("selection_invalid", "Choose either --attach or --no-files");
+      const context = () => runContext({ base, share, workflow });
+      const bodyFor = choices => ({ ask, ...submissionMaterial(choices), parent_state_hash: parent, ui_context: null, ...context() });
       const intent = { origin: this.config.origin, project_id: projectId, ask, parent_state_hash: parent ?? null,
-        paths: [...new Set(paths.map(path => resolve(cwd, path)))].sort(), ...(part === undefined ? {} : { part }) };
+        paths: [...new Set(paths.map(path => resolve(cwd, path)))].sort(), ...context(), ...(noFiles ? { noFiles } : {}) };
       const file = join(dirname(credentialsPath(env)), `request-${createHash("sha256").update(requestKey).digest("hex")}.json`);
       return await withAdmissionLock(async () => {
         // Convenience deliberately does not recover a body from disk or guess a Run from history.
@@ -924,10 +907,10 @@ export class VecteurClient {
           if (parent === undefined || canonicalJson(saved.intent) !== canonicalJson(intent)) {
             throw new CliError("request_key_reused", "This request key already names a different ask, parent, Project or attachment set");
           }
-          if (saved.version !== 1 || saved.request_key !== requestKey || saved.body?.ask !== ask
-              || saved.body?.parent_state_hash !== parent || saved.body?.ui_context !== null
-              || canonicalJson(submissionMaterial(saved.body?.selections)) !== canonicalJson({
-                attachments: saved.body?.attachments, ...(saved.body?.selections ? { selections: saved.body.selections } : {}) })) {
+          if (saved.version !== 1 || saved.request_key !== requestKey
+              || (paths.length ? !saved.body?.selections?.length : saved.body?.selections?.length)
+              || canonicalJson(saved.body) !== canonicalJson(bodyFor(paths.length ? saved.body.selections
+                : noFiles || base !== undefined ? [] : undefined))) {
             throw new CliError("request_file_invalid", "The frozen request is malformed; reconcile through Project history");
           }
           return this.#startAdmission(projectId, saved.body, requestKey, signal);
@@ -936,8 +919,9 @@ export class VecteurClient {
         if (unresolvedAdmissions(this.config.origin, projectId, env).some(row => row.key === requestKey)) {
           throw new CliError("admission_unresolved", "No frozen request file is available; reconcile this key through Project history");
         }
-        const selections = paths.length ? await selectInvocationFiles(this, projectId, paths, { cwd, env, signal }) : undefined;
-        const body = { ask, ...submissionMaterial(selections), parent_state_hash: parent, ui_context: null, ...(part === undefined ? {} : { part }) };
+        const selections = paths.length ? await selectInvocationFiles(this, projectId, paths, { cwd, env, signal })
+          : noFiles || base !== undefined ? [] : undefined;
+        const body = bodyFor(selections);
         if (parentStateHash !== undefined) {
           // writeStore fsyncs complete 0600 bytes; link publishes without replacing an existing key.
           const temporary = `${file}.${randomUUID()}.tmp`;
@@ -958,15 +942,11 @@ export class VecteurClient {
   }
 
   /** The blocking door: admit, follow to the terminal, return the record. */
-  async runSubmit(projectId, ask, onEvent = null, signal = undefined, parentStateHash = undefined, selections = undefined, { modelChoice, workflow, part } = {}) {
-    const value = await this.runStart(projectId, ask, { requestKey: randomUUID(), parentStateHash, selections, modelChoice, workflow, part, signal });
+  async runSubmit(projectId, ask, onEvent = null, signal = undefined, parentStateHash = undefined, selections = undefined, { modelChoice, workflow, base, share } = {}) {
+    const value = await this.runStart(projectId, ask, { requestKey: randomUUID(), parentStateHash, selections,
+      modelChoice, workflow, base, share, signal });
     try { return await this.runEvents(value.run_id, onEvent, signal); }
     catch (error) { throw admittedFailure(error, value.run_id); }
-  }
-
-  async runStatus(runId, signal = undefined) {
-    const record = await this.runGet(runId, signal);
-    return { run_id: record.run_id, terminal: record.terminal, last_seq: record.events.at(-1)?.seq ?? -1 };
   }
 
   async #admissionRefused(code, projectId, sent, signal) {
