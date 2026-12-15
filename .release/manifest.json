@@ -2,7 +2,7 @@
   "files": {
     ".github/workflows/release.yml": {
       "mode": 420,
-      "sha256": "b1d79707714a1ea5dfca56d756bea8b58d4dd7c8dc42173c29752a2aee9b2717"
+      "sha256": "fa5529e0ece166f5d21e3a870601819b08e9063fc712858461ebfd4c1db90dd6"
     },
     ".release/verify.py": {
       "mode": 420,
@@ -18,7 +18,7 @@
     },
     "package.json": {
       "mode": 420,
-      "sha256": "34b53be3a51e78d265021558fcf37efd12859a0d7d0bfa5751ca6e2e8861a760"
+      "sha256": "be32373c83c3324317c11de8b64ef3d1b2352b182724942e7ce56e66cae84f6a"
     },
     "plugin/.claude-plugin/plugin.json": {
       "mode": 420,
@@ -46,11 +46,11 @@
     },
     "src/commands.js": {
       "mode": 420,
-      "sha256": "acc892a25dd37dda9b5b4a33fcfc55946e7b8163182636c072898bf28c19549c"
+      "sha256": "ceb6cca52bb94110dd93470a1e5e6032c7517f77fe6b5f1fe5099b55228cf4a8"
     },
     "src/contract.js": {
       "mode": 420,
-      "sha256": "c1c4aec6e1566400bfe327ee873899941796336492a6c5e73f19c49fa65d0efb"
+      "sha256": "7766e0f5361b8512edceb9b4150c3ef41c8b1dc757d7b225fef2fcffd4408cee"
     },
     "src/credentials.js": {
       "mode": 420,
@@ -130,7 +130,7 @@
     },
     "src/session.js": {
       "mode": 420,
-      "sha256": "062e84a3932100c0b98d92a300f3f9f6bfdf87f54b2556bfab0b20819d9ce5bf"
+      "sha256": "5596fd560d6e6415f55d173222f0bd23b59842af4b5411ae45e472c1dd3b1af0"
     },
     "src/state.js": {
       "mode": 420,
@@ -191,13 +191,13 @@
   },
   "release": {
     "cli": {
-      "contract_identity": "api-sha256:b645cb3d309a23c94aa3cfaf88ce22f8d14f773a1cb7d6047e7adcc9e501862b;run-wire-sha256:ec5f4b0279a884d35f1f707337370cdaff84607fc998e1e70569f2371b460374",
-      "integrity": "sha512-PIFnpF8nUzXFPV4gsKlE1bRZeEItMHjZoKy/e+0sSmdTIzpvKgd5s+kGUc4AsYCQTd9rL8KJXVNY0W1Vc8z+fQ==",
+      "contract_identity": "api-sha256:dae2bdaa6ca0d1809ab8444605457e3a3930a97f067e2d236c5c3e78cc473e0a;run-wire-sha256:472d95f608d8f2503978c5fe8652f37b44d60e1ac5825d920b1d9d88798e4f4f",
+      "integrity": "sha512-2JVPsLlJ0U5zSN0cyOB16/aosPcvxjLHaTVT9prz1otSh8MS3mhzyiqQXoagfMyVJ1nqvM1gqJV32UbqsKYjJg==",
       "package": "@vecteur/cli",
-      "version": "0.24.12"
+      "version": "0.24.13"
     },
     "schema": "release-cli.v1",
-    "tag": "v10.0.0"
+    "tag": "v10.0.1"
   },
   "tracked": [
     ".github/workflows/release.yml",

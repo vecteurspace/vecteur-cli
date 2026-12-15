@@ -157,6 +157,14 @@ export class Session extends EventEmitter {
     finally { this.loginController = null; }
   }); }
 
+  clearAccountState() {
+    this.followController?.abort(); this.generation++;
+    this.account = null; this.activeCredential = null; this.registry = null;
+    this.run = null; this.lastPrintedRun = null; this.binding = null;
+    this.projects = []; this.project = null; this.projectName = null;
+    this.draft = ""; this.attachments = []; this.placed = []; this.workflow = null; this.model = null;
+  }
+
   async initializeAccount({ login = false } = {}) {
     if (this.offline && !login) { this.workOffline(); return; }
     this.cancelLogin(); const generation = this.loginGeneration;
@@ -238,9 +246,8 @@ export class Session extends EventEmitter {
     if (account.id === UNSIGNED_ACCOUNT) throw new CliError("account_invalid", "Reserved local draft identity cannot authenticate");
     const unsigned = previousAccount === UNSIGNED_ACCOUNT ? this.registry : null;
     if (previousAccount && previousAccount !== account.id && !(unsigned && transferUnsigned)) {
-      clearTimeout(this.draftTimer); this.registry?.saveDraft(this.draft, this.workflow); this.draft = "";
-      this.followController?.abort(); this.generation++; this.run = null; this.project = null; this.binding = null; this.attachments = [];
-      this.model = null; this.projectName = null; this.lastPrintedRun = null; this.workflow = null; this.placed = [];
+      clearTimeout(this.draftTimer); this.registry?.saveDraft(this.draft, this.workflow);
+      this.clearAccountState();
     }
     this.account = account;
     this.activeCredential = { kind: this.env.VECTEUR_TOKEN ? 'environment' : 'stored', token };
@@ -1051,9 +1058,9 @@ export class Session extends EventEmitter {
   modelChoice() { return this.transition(() => this.selectModel()); }
 
   async selectModel() {
-    this.model = await this.choose("Model for the next Run (Vecteur billing)", MODEL_CHOICES.filter(row => !row.hidden).map(row => ({
+    this.model = await this.choose("Model for this session (Vecteur billing)", MODEL_CHOICES.filter(row => !row.hidden).map(row => ({
       label: row.route_id === "auto" ? "Auto — Vecteur selects the model" : `${row.label} · ${row.level}`,
-      value: row.route_id === "auto" ? null : row.route_id })));
+      value: row.route_id })));
     this.change();
   }
 
@@ -1082,8 +1089,7 @@ export class Session extends EventEmitter {
       },this.env);
       this.signedOut = true;
       this.env = { ...this.env }; delete this.env.VECTEUR_TOKEN;
-      this.followController?.abort(); this.generation++; this.account = null; this.project = null;
-      this.binding = null; this.run = null; this.registry = null; this.draft = ""; this.attachments = [];
+      this.clearAccountState();
       this.workOffline();
     });
   }
