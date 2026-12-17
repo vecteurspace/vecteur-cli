@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import {
   ARTIFACT_MEDIA_TYPES, OWNER_CONTRACT_IDENTITY, RECOVERY_ACTIONS, STORED_WIRE_VERSIONS, STORED_WIRE_VERSION_HEADER,
   WIRE_READER_HEADER, WIRE_READER_VERSION, validateAccount, validateCliRelease, validateCustomerCostProjection,
-  validateDeviceAuthorization, validateLimitDenial, validatePatCreated, validateProject, validateQuotaDenial,
+  validateDeviceAuthorization, validateLimitDenial, validatePatCreated, validateProject, validateProjectDraft, validateQuotaDenial,
   validateRunAck, validateRunStopOffer, validateSource, validateSourceOffer, validateStorageDenial, validateStorageUsage,
 } from "./contract.js";
 import { FIRST_EVENT_SEQ, isStateHash, validateEvent, validateRun } from "./wire.js";
@@ -307,6 +307,22 @@ export async function parseSse(response, runId, onEvent = null, startSeq = FIRST
 /** A history row as the newest-run overlay: the record, its acceptance time, its ask, and `review` when it is a recomputation. */
 const newestRow = row => ({ ...row.response, accepted_at: row.accepted_at, ask: row.request.ask, ...(row.request.review ? { review: true } : {}) });
 
+/**
+ * What the generated draft validator leaves to its reader: a whole `created_at`, 1 to 8 originals of 1 B to 16 MiB each and
+ * at most 32 MiB together, a name for each, and one whole extract per file. The CAS id names the
+ * bytes (text_sha256). The offer's own sha256 names the extraction record.
+ */
+function draftWithinBounds({ created_at: savedAt, files }) {
+  const MIB = 1024 * 1024, sizes = files.filter(file => file !== null).map(file => file.size);
+  return Number.isSafeInteger(savedAt) && savedAt >= 0 && files.length >= 1 && files.length <= 8
+    && sizes.every(size => Number.isSafeInteger(size) && size >= 1 && size <= 16 * MIB)
+    && sizes.reduce((sum, size) => sum + size, 0) <= 32 * MIB
+    && files.every(file => file === null
+      || (file.name.length > 0 && /^[0-9a-f]{64}$/.test(file.offer.sha256)
+        && file.offer.extracts.length === 1 && file.offer.extracts[0].locator.kind === "whole"
+        && CAS_REF_SHAPE.exec(file.offer.source_handle.cas_ref)?.[1] === file.offer.extracts[0].text_sha256));
+}
+
 const systemPath = projectId => `/api/projects/${encodeURIComponent(projectId)}/system`;
 export class VecteurClient {
   constructor(config = configuration(), fetchImpl = fetch) {
@@ -598,6 +614,25 @@ export class VecteurClient {
     const value = await this.#json("GET", `/api/projects/${encodeURIComponent(projectId)}`, { signal });
     if (!validateProject(value) || value.id !== projectId) {
       throw new CliError("project_invalid", "Server returned malformed project data");
+    }
+    return value;
+  }
+
+  /**
+   * A Project's saved, unsubmitted brief (`GET /api/projects/<id>/draft`), read only; `draft` null is none saved. The reply
+   * and every original's offer must name this Project (`validateOffer`); nothing is downloaded.
+   */
+  async projectDraft(projectId, signal = undefined) {
+    if (typeof projectId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(projectId)) {
+      throw new CliError("project_invalid", "project brief needs a Project id");
+    }
+    const value = await this.#json("GET", `/api/projects/${encodeURIComponent(projectId)}/draft`, { signal });
+    if (!validateProjectDraft(value) || value.project_id !== projectId
+        || (value.draft !== null && !draftWithinBounds(value.draft))) {
+      throw new CliError("project_draft_invalid", "Server returned malformed draft data");
+    }
+    for (const file of value.draft?.files ?? []) {
+      if (file !== null) this.validateOffer(projectId, file.offer.source_handle, file.offer);
     }
     return value;
   }

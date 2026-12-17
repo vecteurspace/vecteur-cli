@@ -97,6 +97,7 @@ vecteur project list
 vecteur project create 'Transfer study'
 vecteur project use 'Transfer study'
 vecteur project get PROJECT_ID --json
+vecteur project brief PROJECT_ID --json
 vecteur run submit --ask 'GTO to GEO transfer'
 vecteur run get RUN_ID --json
 vecteur run events RUN_ID --json
@@ -133,6 +134,12 @@ With `VECTEUR_TOKEN`, runs require `--project ID` and `project use` requires a p
 A Project PAT can read its own runs. Use an account login for the Project list,
 creation and artifact downloads. `project list --json` preserves
 `{projects, active_projects, selected_project_id}`.
+
+`project brief PROJECT_ID` reads the original question and the files saved with it.
+It works with an account login or a scoped Project token with `project:read`.
+Use `--json` for the exact text and ordered file offers. A withdrawn file leaves a
+null slot. The original bytes are identified by `offer.source_handle.cas_ref`.
+Reading the brief selects no files for a Run.
 
 ### Ask about a reviewed design
 

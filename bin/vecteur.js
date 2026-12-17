@@ -9,7 +9,7 @@ import {
   clearCredentials, credentialsPath, readCredentials, setCurrentOrigin, writeCredentials, selectProject,
 } from "../src/credentials.js";
 import { downloadArtifact, exportRun } from "../src/download.js";
-import { humanProjects, resolveNamed, resolveRunProject, resolveWorkspace } from "../src/projects.js";
+import { humanBrief, humanProjects, resolveNamed, resolveRunProject, resolveWorkspace } from "../src/projects.js";
 import { canonicalJson, human, humanCost, humanSystem, humanWorkflow, humanWorkflows, progress } from "../src/format.js";
 import { openBrowser } from "../src/browser.js";
 import { ADVANCED, HELP, parseCommand } from "../src/grammar.js";
@@ -281,6 +281,12 @@ async function main() {
     value = resolveNamed(await client.projectList(), command.name, "project");
     selectProject(config.origin, value.id);
   } else if (command.kind === "project_get") value = await client.projectGet(command.id);
+  else if (command.kind === "project_brief") {
+    // Read only: the saved brief and its originals by name and size. No original is downloaded and nothing is submitted.
+    value = await client.projectDraft(command.id);
+    process.stdout.write(command.json ? canonicalJson(value) : humanBrief(value));
+    return;
+  }
   else if (command.kind === "artifact_get") {
     const projectId = await resolveRunProject(client, command.projectId);
     value = await downloadArtifact(client, command.id, projectId, command.output);

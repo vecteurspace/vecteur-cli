@@ -271,17 +271,19 @@ export function humanSystem({ view, names }) {
     lines.push("", (revised ? "Revised design" : plainLine(study.title)) + (view.held === study.id ? " · kept" : " · study") + " · " + plainLine(study.id));
     if (revised) lines.push("  Original study · " + plainLine(study.title));
     if (study.comparison) lines.push("  " + plainLine(study.comparison));
-    if (study.standing && study.standing !== study.comparison)
+    if (study.standing && study.standing !== study.comparison && !study.limits.some(r => (r.test ?? r.record)?.plan?.state === "confirmed"))
       lines.push((study.comparison ? "  Agent note · Unverified · " : "  ") + plainLine(study.standing));
     if (study.choice && !revised) lines.push("  Proposed option · " + plainLine(study.choice));
     for (const rule of study.limits) {
-      const scale = /^([kMGT])(?:USD|EUR|GBP|[$€£])(?=\/| per |$)/.exec(rule.unit)?.[1] ||
+      const scale = /^([kMGT]) ?(?:USD|EUR|GBP|[$€£])(?=\/| per |$)/.exec(rule.unit)?.[1] ||
         /^(?:USD|EUR|GBP) (million|[kMGT])(?=\/| per |$)/.exec(rule.unit)?.[1];
       const usd = !scale && /^(USD|\$)(?![a-z])/i.test(rule.unit);
-      const engineering = !/^(?:[kMGT]?(?:USD|EUR|GBP|[$€£])|fraction$|%)/.test(rule.unit);
+      const engineering = !scale && !/^(?:[kMGT]?(?:USD|EUR|GBP|[$€£])|fraction$|%)/.test(rule.unit);
       // Three figures with all integer places, as in the runner sentence and browser.
       // A limit is a setting, never an approximate measurement.
-      const compact = value => {
+      const compact = (value, precision = 3) => {
+        // Test headers must agree with the exact scenarios, including lower bounds.
+        if (rule.test) return (usd ? "$" : "") + value.toLocaleString("en-US", { maximumSignificantDigits: 17 });
         if (scale) {
           // The CLI names the unit in the row heading. Keep cents when the price is below one unit.
           const power = 3 * " kMGT".indexOf(scale === "million" ? "M" : scale);
@@ -291,32 +293,123 @@ export function humanSystem({ view, names }) {
         }
         return (usd ? "$" : "") + value.toLocaleString("en-US", usd && (!value || Math.abs(value) >= 0.01)
           ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumSignificantDigits: engineering
-            ? Math.min(17, Math.max(3, 1 + Math.floor(Math.log10(Math.abs(value) || 1)))) : 7 });
+            ? Math.min(17, Math.max(precision, 1 + Math.floor(Math.log10(Math.abs(value) || 1)))) : 7 });
       };
       const reading = rule.result ?? rule.proof_bound;
-      const close = reading != null && reading !== rule.bound && compact(reading) === compact(rule.bound);
-      const show = close ? value => (usd ? "$" : "") + String(value) : compact;
-      const threshold = engineering || scale ? rule.bound.toLocaleString("en-US", { maximumSignificantDigits: 17 }) : show(rule.bound);
+      // Match the browser's three significant figures of separation to the nearest
+      // bound. One reading under two limits must not appear to be two different dates.
+      const close = !engineering && reading != null && reading !== rule.bound && compact(reading) === compact(rule.bound);
+      const display = value => {
+        if (close) return (usd ? "$" : "") + String(value);
+        if (!engineering || rule.test || !value) return compact(value);
+        let precision = 3;
+        for (const other of study.limits) {
+          if (other.unit !== rule.unit || (other.result ?? other.proof_bound) !== value || other.bound == null) continue;
+          const gap = Math.abs(value - other.bound);
+          if (!gap) return compact(value, 17);
+          precision = Math.max(precision, 3 + Math.floor(Math.log10(Math.abs(value))) - Math.floor(Math.log10(gap)));
+        }
+        return compact(value, precision);
+      };
+      const threshold = rule.bound == null ? null : engineering || scale ? rule.bound.toLocaleString("en-US", { maximumSignificantDigits: 17 }) : display(rule.bound);
       // The runner words the state and the review. Only numbers and names are added here.
-      const result = [rule.state.reading && plainLine(rule.state.reading), reading != null && show(reading)].filter(Boolean).join(" ");
+      const result = [rule.state.reading && plainLine(rule.state.reading), reading != null && display(reading)].filter(Boolean).join(" ");
       const room = (rule.room ? compact(Math.abs(rule.room)) + " " : "") + rule.state.words;
-      const check = rule.review.words + (rule.review.code === "current" ? " by " + who(rule.check.by) : "");
+      const basis = rule.test ?? rule.record;
+      const check = (basis ? "Review · " : "") + rule.review.words + (rule.review.code === "current" ? " by " + who(rule.check.by) : "");
       const op = { gt: ">", lt: "<", ge: ">=", le: "<=", eq: "=" }[rule.cmp];
       const unit = ["", "1", "count"].includes(rule.unit) ? "" : " (" + plainLine(rule.unit) + ")";
-      const label = (revised ? revisedName(study, rule) : rule.text) +
+      // A goal is a question asked of the same evidence, never a limit or a review. The service decides it; only its margin's sign is worded here.
+      const request = rule.test?.request, inUnit = value => value + (unit && " " + plainLine(rule.unit));
+      const exactly = r => request && r.status === "met" && r.room === 0 &&
+        "Exactly on the " + inUnit(request.bound) + (request.bound === request.original ? " request" : " trial");
+      const goal = r => [r.status.replace("_", " "), r.excess_floor != null && "at least " + inUnit(r.excess_floor) + " over",
+        exactly(r) || r.room != null && inUnit(Math.abs(r.room)) + (r.room < 0 ? " over" : " room")].filter(Boolean).join(" · ");
+      const label = (revised && !rule.record ? revisedName(study, rule) : rule.text) +
         (rule.case ? (revised ? " · Original case “" + rule.case + "”" : " · " + rule.case) : "");
       const reason = rule.gap ? " · " + plainLine(rule.gap) + " · " + who(rule.owner) : "";
-      lines.push("  " + plainLine(label) + unit + "  " + result
-        + " · limit " + op + " " + threshold + " · " + room + reason + " · " + check);
+      const plan = basis?.plan;
+      const approval = plan?.by ? `confirmed by ${who(plan.by)} at revision ${plan.at}` :
+        plan?.state === "revoked" ? "confirmation expired" : "proposed";
+      if (rule.record) {
+        const {id, method, criterion} = rule.record;
+        lines.push("  " + plainLine(id) + " · " + plainLine(label) + " · " + room + reason + " · " + check);
+        lines.push("    Plan " + approval + " · " + plainLine(method || "Method needed") + " · " + (criterion ? "Criterion · " + plainLine(criterion) : "Criterion needed"));
+      } else {
+        lines.push("  " + plainLine(label) + unit + "  " + result
+          + (request ? " · issued limit " : " · limit ") + op + " " + threshold + " · " + room + reason + " · " + check);
+      }
+      if (rule.test) {
+        const {id, subject, mode, line} = rule.test;
+        if (request) {
+          const count = plan && request.over != null && request.room != null && !request.issue
+            ? request.over.toLocaleString("en-US") + " of " + plan.subjects.toLocaleString("en-US")
+              + (plan.columns[0].toLowerCase() === "vessel" ? " vessels" : " IDs") + " over the request"
+            : "";
+          lines.push("    " + [`Request ${op} ${inUnit(request.bound)}` + (request.bound === request.original ? "" : ` (original ${inUnit(request.original)})`), goal(request),
+            count, request.issue && plainLine(request.issue), request.quote && "“" + plainLine(request.quote) + "”"].filter(Boolean).join(" · "));
+        }
+        lines.push("    Test " + plainLine(id) + (line ? ` · ID ${subject} · ${plainLine(mode)} · line ${line}` : ""));
+        if (plan) {
+          const port = rule.value && study.inputs[rule.value];
+          const record = port?.source ?? port?.citation;
+          lines.push(`    Plan ${approval} · maximum ${plan.maximum} ${plainLine(rule.unit)} for each of ${plan.subjects} IDs`);
+          if (record) lines.push("    " + plainLine(record.file) + (record.cell ? " · " + plainLine(record.cell) : "") + " · supplied at revision " + study.created);
+          lines.push("    " + plan.columns.map(plainLine).join(" · "));
+          if (plan.ids != null) lines.push(`    ${plan.ids} distinct IDs · ${plan.duplicates} repeated`);
+          if (plan.observed != null && reading == null) lines.push(`    Observed ${plan.observed} ${plainLine(rule.unit)}`);
+          if (plan.state === "confirmed") {
+            if (!plan.scenarios) lines.push("    No separate mode readings for this revision.");
+            for (const [i, row] of (plan.scenarios ?? []).entries()) {
+              const unit = plainLine(rule.unit);
+              const peak = row.observed == null ? "" : (row.room == null ? "≥ " : "") + row.observed + " " + unit;
+              lines.push("    " + [i + 2, plainLine(plan.columns[i + 1]), row.status.replace("_", " "),
+                `${row.ids}/${plan.subjects} IDs`, peak, row.room != null && `margin ${row.room} ${unit}`, row.request && "goal " + goal(row.request),
+                row.subject && "ID " + row.subject, row.line && "line " + row.line, row.issue && plainLine(row.issue)]
+                .filter(Boolean).join(" · "));
+            }
+            lines.push("    Customer validation open. Check what each column measures.");
+          }
+        }
+      } else if ((rule.check || rule.origin?.file) && rule.result != null) {
+        lines.push("    Comparison only. Service verification needs matching test evidence.");
+      }
+      for (const [key, tested] of Object.entries(basis?.conditions ?? {})) {
+        const current = study.inputs[key], at = rule.record ? "applies at" : "tested at";
+        lines.push(`    ${plainLine(current.name)} · ${at} ${tested.value} ${plainLine(tested.unit)} · now ${current.value} ${plainLine(current.unit)}`);
+      }
+      if (rule.register) {
+        const {owner, method, criterion, related, level, stage, section} = rule.register;
+        const label = /\.docx$/i.test(rule.origin?.file) ? " · requested owner " : " · workbook requests ";
+        lines.push("    Assigned to " + who(rule.owner) + (owner ? label + plainLine(owner) : ""));
+        lines.push("    Source · " + [method || "Method missing",criterion,level,stage,section || "Plan section missing",related].filter(Boolean).map(plainLine).join(" · "));
+      }
       if (rule.scope) lines.push((revised ? "    Original scope · " : "    ") + plainLine(rule.scope));
       const source = rule.origin;
       if (source) {
         const label = revised || source.run !== study.run ? "Earlier request" : "Request";
         const sender = view.history?.find(h => h.kind === "run" && h.run === source.run)?.actor;
-        const citation = source.quote || source.file + " · " + source.location;
+        const citation = source.quote || source.file + " · " + source.location + (rule.register && source.ref ? " · " + source.ref : "");
         lines.push("    " + label + " · " + plainLine(citation) + (sender ? " · sent by " + who(sender) : ""));
         const listed = source.requester;
         if (listed) lines.push("    Agent citation · " + [listed.file,listed.who,listed.name,listed.words,listed.text].map(plainLine).join(" · "));
+      }
+      // Quote the report. The runner supplies the verdict. The assessment note stays private.
+      const {report, assessment} = rule.record ?? {};
+      if (report) {
+        // Resolve only within the cited register. A requested role confers no authority.
+        const from = report.scope_from;
+        const matches = from ? study.limits.filter(r => r.register?.id === from) : [];
+        const [row] = matches;
+        const entry = matches.length === 1 && source?.ref && row.origin?.ref === source.ref &&
+          row.origin?.file === source.file && row.register.cells.scope && row.scope ? row : null;
+        const scope = entry ? ["register " + from, entry.register.cells?.scope, entry.scope && "“" + entry.scope + "”"]
+          : from != null ? ["register " + from + " not in this study"]
+          : rule.record.plan?.state === "confirmed" && rule.record.method === "Analysis" ? ["member declaration"] : [];
+        lines.push("    Report · “" + plainLine(report.finding) + "” · " + [report.file,report.location,report.ref].map(plainLine).join(" · "),
+          "    Configuration · " + [report.configuration,report.cells?.configuration].filter(Boolean).map(plainLine).join(" · "),
+          ...(scope.length ? ["    Scope · " + scope.filter(Boolean).map(plainLine).join(" · ")] : []),
+          assessment?.outcome ? `    Owner assessment by ${who(assessment.by)} at revision ${assessment.at}` : "    No owner assessment");
       }
     }
     for (const [key, f] of Object.entries(study.outputs ?? {})) {
@@ -328,7 +421,9 @@ export function humanSystem({ view, names }) {
       if (f.citation) lines.push("  " + plainLine(f.name) + " · Agent read " + f.citation.value + " " + plainLine(f.unit)
         + " · " + plainLine(f.citation.file) + " · " + plainLine(f.why));
     }
-    for (const gap of study.gaps) lines.push((revised ? "  Originally open · " : "  Open · ") + plainLine(gap));
+    const gaps = new Set(study.gaps);
+    for (const part of Object.values(study.parts ?? {})) if (part.gap) gaps.add(part.gap);
+    for (const gap of gaps) lines.push((revised ? "  Originally open · " : "  Open · ") + plainLine(gap));
   }
   for (const p of Object.values(view.proposals)) {
     if (p.state !== "open") continue;

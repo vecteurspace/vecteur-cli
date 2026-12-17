@@ -74,6 +74,7 @@ const projectOutput = z.object({
   workspace_id: z.string().min(1), role: z.enum(["OWNER", "EDITOR", "VIEWER"]),
   members: z.array(memberOutput),
   created_at: z.number().int().safe(), updated_at: z.number().int().safe(),
+  has_draft: z.boolean().optional(),
   last_message_at: z.number().int().safe().optional(),
   engine: z.enum(["v5", "v6"]).optional(),
   delegation: z.enum(["on", "verifier", "off"]).optional(),

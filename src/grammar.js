@@ -28,6 +28,7 @@ More: vecteur tabs · setup claude|codex · doctor · update · help advanced
 export const ADVANCED = `Advanced: scripts and the cloud API
 
   project list | project create <name> [--workspace <name-or-id>] | project use <name-or-id> | project get <id>
+  project brief <id> [--json]   read the saved brief and list its original files
   run submit [--project <id>] --ask <prompt> [--parent <state-hash>]   continues the Project's head; --parent admits it only if that is still the head
   run submit --no-wait --request-key K [--parent H|none] [--attach PATH…] --project ID --ask ASK --json
   system look [--project <id>] [--json]   read studies, checks, questions and requests
@@ -347,8 +348,8 @@ function parseVerb(argv) {
   if (args.length === 1 && args[0] === "logout" && !noBrowser && plain) return { kind: "logout", origin, local, json };
   if (args.length === 1 && args[0] === "whoami" && !noBrowser && !local && plain) return { kind: "whoami", origin, json };
   if (noBrowser || local) throw usage();
-  if (args.length === 3 && args[0] === "project" && args[1] === "get" && value(args[2]) && plain) {
-    return { kind: "project_get", id: args[2], origin, json };
+  if (args.length === 3 && args[0] === "project" && ["get", "brief"].includes(args[1]) && value(args[2]) && plain) {
+    return { kind: `project_${args[1]}`, id: args[2], origin, json };
   }
   if (args.length === 2 && args[0] === "run" && args[1] === "submit"
       && (projectId === undefined || value(projectId)) && value(ask) && output === undefined) {

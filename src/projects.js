@@ -1,5 +1,6 @@
 import { STORAGE_GB } from "./contract.js";
 import { CliError } from "./errors.js";
+import { shellQuote, terminalText } from "./format.js";
 import { projectName } from "./statusline.js";
 
 /** Resolve only server-authorized objects. Ids take precedence over names. */
@@ -58,4 +59,17 @@ export function humanProjects(value, role) {
 
 function storageBytes(bytes) {
   return bytes < STORAGE_GB ? `${bytes} B` : `${Number((bytes / STORAGE_GB).toFixed(2))} GB`;
+}
+
+/**
+ * `project brief`, from `projectDraft`'s checked reply: the brief in its own words, escaped for the terminal (--json keeps
+ * the bytes), then each original's name (the names rule above) and size with the read that fetches it by sha256 in this
+ * Project. No command is made from a name; an unavailable original shows only that.
+ */
+export function humanBrief({ project_id: projectId, draft }) {
+  if (draft === null) return `No saved brief in Project ${projectId}.\n`;
+  const files = draft.files.flatMap(file => file === null ? ["  Original unavailable"] : [
+    `  ${projectName(file.name, Infinity)} (${file.size} B)`,
+    `    vecteur artifact get ${shellQuote(file.offer.source_handle.cas_ref)} --project ${shellQuote(projectId)}`]);
+  return ["Original brief", draft.brief ? terminalText(draft.brief) : "No words were saved.", "", "Files:", ...files, ""].join("\n");
 }
